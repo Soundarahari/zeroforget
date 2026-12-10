@@ -3,38 +3,59 @@
 import { useState } from "react";
 import {
   Bell,
+  BellRing,
   CalendarClock,
   Camera,
   CheckCircle2,
+  Clock,
   Copy,
   Flame,
   MessageCircle,
   Plus,
+  Repeat,
   Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   UserPlus,
   Users,
 } from "lucide-react";
-import { downloadWeeklyWakeupIcs } from "@/lib/weekly-wakeup";
 import type {
   DailyCheckItem,
   NudgeItem,
+  PriorityLevel,
+  RecurrenceRule,
+  ReminderItem,
   RitualSlot,
   UserProfile,
 } from "@/types/zeroforget";
 import { todayDateString } from "@/lib/zeroforget-data";
+import {
+  downloadReminderAlarmIcs,
+  downloadWeeklyWakeupIcs,
+} from "@/lib/weekly-wakeup";
 
 interface CircleDailyTabProps {
   profile: UserProfile;
   friends: UserProfile[];
   dailyChecks: DailyCheckItem[];
+  recurringReminders: ReminderItem[];
   nudges: NudgeItem[];
+  nowMs: number;
   onCompleteDailyCheck: (item: DailyCheckItem) => void;
   onAddDailyCheck: (item: {
     title: string;
     ritual_slot: RitualSlot;
     require_photo_proof: boolean;
+  }) => void;
+  onSnoozeRecurring: (reminder: ReminderItem, minutes: number) => void;
+  onCompleteRecurring: (reminder: ReminderItem) => void;
+  onTriggerAlarm: (reminder: ReminderItem) => void;
+  onQuickPreset: (preset: {
+    title: string;
+    recurrence: RecurrenceRule;
+    priority: PriorityLevel;
+    daysAhead: number;
   }) => void;
   onLinkFriend: (code: string) => Promise<string | null>;
   onSendNudge: (friend: UserProfile, message: string) => void;
@@ -55,9 +76,15 @@ export function CircleDailyTab({
   profile,
   friends,
   dailyChecks,
+  recurringReminders,
   nudges,
+  nowMs,
   onCompleteDailyCheck,
   onAddDailyCheck,
+  onSnoozeRecurring,
+  onCompleteRecurring,
+  onTriggerAlarm,
+  onQuickPreset,
   onLinkFriend,
   onSendNudge,
   onAssignReminderToFriend,
@@ -117,10 +144,192 @@ export function CircleDailyTab({
     setAssignTaskTitle("");
   }
 
+  const sortedRecurring = [...recurringReminders].sort(
+    (a, b) => Date.parse(a.due_at) - Date.parse(b.due_at)
+  );
+
   return (
     <div className="space-y-6">
-      {/* SECTION 1: Daily Rituals ("Did I already do it today?") */}
+      {/* SECTION 1: Weekly & Monthly Recurring Reminders */}
       <section className="space-y-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+            <Repeat className="h-4 w-4 text-sky-400" />
+            Weekly &amp; Monthly Routines
+          </h2>
+          <p className="text-xs text-zinc-400">
+            AI credit renewals, monthly recharges, bills &amp; recurring cycles
+          </p>
+        </div>
+
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() =>
+              onQuickPreset({
+                title: "AI Credit Weekly Limit Renewal Check",
+                recurrence: "weekly",
+                priority: "medium",
+                daysAhead: 7,
+              })
+            }
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            + Weekly AI Credit Renewal
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onQuickPreset({
+                title: "Monthly Mobile Recharge & Bill Due",
+                recurrence: "monthly",
+                priority: "high",
+                daysAhead: 28,
+              })
+            }
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            + Monthly Recharge Due
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onQuickPreset({
+                title: "Weekly WebApp Wake-Up & Sync Review",
+                recurrence: "weekly",
+                priority: "medium",
+                daysAhead: 7,
+              })
+            }
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            + Weekly App Wake-Up
+          </button>
+        </div>
+
+        {sortedRecurring.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-4 text-center text-xs text-zinc-400">
+            No weekly or monthly routines yet. Tap a preset above or speak one!
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {sortedRecurring.map((rem) => {
+              const isDue = nowMs > 0 && Date.parse(rem.due_at) <= nowMs + 5000;
+              return (
+                <div
+                  key={rem.id}
+                  className={`rounded-2xl border p-3.5 ${
+                    isDue
+                      ? "border-amber-500/50 bg-amber-950/25"
+                      : "border-zinc-800 bg-zinc-900/75"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                          <Repeat className="h-3 w-3" />
+                          {rem.recurrence}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            isDue
+                              ? "bg-rose-500/20 text-rose-300"
+                              : "bg-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          {isDue
+                            ? "DUE NOW!"
+                            : `Next: ${new Date(rem.due_at).toLocaleString([], {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })}`}
+                        </span>
+                        {rem.require_photo_proof && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                            <Camera className="h-3 w-3" />
+                            Proof
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-bold text-white">
+                        {rem.title}
+                      </p>
+                      {rem.completed_at && (
+                        <p className="text-[11px] text-emerald-400">
+                          Last completed:{" "}
+                          {new Date(rem.completed_at).toLocaleDateString()}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onTriggerAlarm(rem)}
+                        title="Open Intense Alarm"
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/15 p-1.5 text-amber-300"
+                      >
+                        <BellRing className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadReminderAlarmIcs(
+                            rem,
+                            typeof window !== "undefined"
+                              ? window.location.origin
+                              : "https://zeroforget.vercel.app"
+                          )
+                        }
+                        title="Add recurring OS Calendar Alarm (.ics)"
+                        className="rounded-lg border border-zinc-700 bg-zinc-800 p-1.5 text-sky-300"
+                      >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSnoozeRecurring(rem, 60)}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 py-2 text-xs font-bold text-zinc-200 hover:border-amber-500/50"
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      Snooze +1h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCompleteRecurring(rem)}
+                      className="flex flex-[1.5] items-center justify-center gap-1 rounded-xl bg-emerald-500 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                    >
+                      {rem.require_photo_proof ? (
+                        <Camera className="h-3.5 w-3.5" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      {rem.require_photo_proof
+                        ? "Completed (Snap Proof)"
+                        : "Completed → Schedule Next"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* SECTION 2: Daily Rituals ("Did I already do it today?") */}
+      <section className="space-y-3 border-t border-zinc-800/80 pt-5">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-white">
@@ -224,7 +433,7 @@ export function CircleDailyTab({
             type="text"
             value={newCheckTitle}
             onChange={(e) => setNewCheckTitle(e.target.value)}
-            placeholder="Add daily check (e.g. Water plants, Unplug iron)"
+            placeholder="Add daily check (e.g. Lock door, Gas stove off)"
             className="flex-1 bg-transparent px-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none"
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -278,7 +487,7 @@ export function CircleDailyTab({
         </div>
       </section>
 
-      {/* SECTION 2: Friend Circle & Multi-User Linking */}
+      {/* SECTION 3: Friend Circle & Multi-User Linking */}
       <section className="space-y-3 border-t border-zinc-800/80 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -301,7 +510,6 @@ export function CircleDailyTab({
           </button>
         </div>
 
-        {/* Link Friend Form */}
         <form onSubmit={handleLinkSubmit} className="flex gap-2">
           <input
             type="text"
@@ -318,11 +526,8 @@ export function CircleDailyTab({
             Link Friend
           </button>
         </form>
-        {linkStatus && (
-          <p className="text-xs text-sky-300">{linkStatus}</p>
-        )}
+        {linkStatus && <p className="text-xs text-sky-300">{linkStatus}</p>}
 
-        {/* Linked Friends Cards */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {friends.map((friend) => (
             <div
@@ -381,7 +586,6 @@ export function CircleDailyTab({
           ))}
         </div>
 
-        {/* Assign Reminder to Friend */}
         {friends.length > 0 && (
           <form
             onSubmit={handleAssignSubmit}
@@ -432,7 +636,6 @@ export function CircleDailyTab({
           </form>
         )}
 
-        {/* Recent Social Nudges & Escalations */}
         {nudges.length > 0 && (
           <div className="space-y-2 pt-1">
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">

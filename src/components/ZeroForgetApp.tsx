@@ -96,6 +96,7 @@ export function ZeroForgetApp() {
   >(null);
 
   const [alarmReminder, setAlarmReminder] = useState<ReminderItem | null>(null);
+  const [nowMs, setNowMs] = useState(0);
   const firedAlarmIdsRef = useRef<Set<string>>(new Set());
   const seenNudgeIdsRef = useRef<Set<string>>(new Set());
 
@@ -328,7 +329,8 @@ export function ZeroForgetApp() {
   // Priority-based Alarm & Auto-Escalation watcher (runs every 2s + on focus/visibility + ?alarm=id)
   useEffect(() => {
     const checkDue = () => {
-      const nowMs = Date.now();
+      const currentMs = Date.now();
+      setNowMs(currentMs);
       const myPending = state.reminders.filter(
         (r) => r.status !== "completed" && r.assignee_id === state.profile.id
       );
@@ -345,7 +347,7 @@ export function ZeroForgetApp() {
         }
       }
 
-      const dueNow = myPending.filter((r) => Date.parse(r.due_at) <= nowMs + 5000);
+      const dueNow = myPending.filter((r) => Date.parse(r.due_at) <= currentMs + 5000);
 
       updateAppBadgeCount(dueNow.length);
 
@@ -360,7 +362,7 @@ export function ZeroForgetApp() {
           isHigh &&
           rem.escalation_buddy_id &&
           !rem.escalated_at &&
-          nowMs - Date.parse(rem.due_at) > 10 * 60 * 1000
+          currentMs - Date.parse(rem.due_at) > 10 * 60 * 1000
         ) {
           void handleEscalateReminder(rem);
         }
@@ -410,9 +412,30 @@ export function ZeroForgetApp() {
   const pendingCount = useMemo(
     () =>
       state.reminders.filter(
-        (r) => r.status !== "completed" && r.assignee_id === state.profile.id
+        (r) =>
+          r.status !== "completed" &&
+          r.assignee_id === state.profile.id &&
+          (!r.recurrence || r.recurrence === "once")
       ).length,
     [state.reminders, state.profile.id]
+  );
+
+  const recurringReminders = useMemo(
+    () =>
+      state.reminders.filter(
+        (r) => r.recurrence === "weekly" || r.recurrence === "monthly"
+      ),
+    [state.reminders]
+  );
+
+  const dueRecurringCount = useMemo(
+    () =>
+      nowMs > 0
+        ? recurringReminders.filter(
+            (r) => r.status !== "completed" && Date.parse(r.due_at) <= nowMs + 5000
+          ).length
+        : 0,
+    [recurringReminders, nowMs]
   );
 
   async function handleSaveParsed(
@@ -551,8 +574,14 @@ export function ZeroForgetApp() {
         reminders: [newRem, ...prev.reminders],
       }));
     }
-    setActiveTab("reminders");
-    showToast(`${parsed.priority.toUpperCase()} priority reminder saved!`);
+    const isRecurringSave =
+      parsed.recurrence === "weekly" || parsed.recurrence === "monthly";
+    setActiveTab(isRecurringSave ? "circle" : "reminders");
+    showToast(
+      isRecurringSave
+        ? `Saved ${parsed.recurrence} routine to Circle & Daily!`
+        : `${parsed.priority.toUpperCase()} priority reminder saved!`
+    );
   }
 
   async function handleSnoozeReminder(rem: ReminderItem, minutes: number) {
@@ -1079,7 +1108,6 @@ export function ZeroForgetApp() {
                 onComplete={handleCompleteReminderClick}
                 onTriggerAlarm={(rem) => setAlarmReminder(rem)}
                 onEscalate={(rem) => void handleEscalateReminder(rem)}
-                onQuickPreset={(preset) => void handleQuickPreset(preset)}
               />
             )}
 
@@ -1096,9 +1124,15 @@ export function ZeroForgetApp() {
                 profile={state.profile}
                 friends={state.friends}
                 dailyChecks={state.dailyChecks}
+                recurringReminders={recurringReminders}
                 nudges={state.nudges}
+                nowMs={nowMs}
                 onCompleteDailyCheck={handleCompleteDailyClick}
                 onAddDailyCheck={(item) => void handleAddDailyCheck(item)}
+                onSnoozeRecurring={handleSnoozeReminder}
+                onCompleteRecurring={handleCompleteReminderClick}
+                onTriggerAlarm={(rem) => setAlarmReminder(rem)}
+                onQuickPreset={(preset) => void handleQuickPreset(preset)}
                 onLinkFriend={handleLinkFriend}
                 onSendNudge={(friend, msg) => void handleSendNudge(friend, msg)}
                 onAssignReminderToFriend={(friend, title, proof) =>
@@ -1174,7 +1208,14 @@ export function ZeroForgetApp() {
                   : "text-zinc-500 hover:text-zinc-300"
               }`}
             >
-              <Users className="h-5 w-5" />
+              <div className="relative">
+                <Users className="h-5 w-5" />
+                {dueRecurringCount > 0 && (
+                  <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-sky-500 px-1 text-[9px] font-bold text-zinc-950">
+                    {dueRecurringCount}
+                  </span>
+                )}
+              </div>
               Circle &amp; Daily
             </button>
           </nav>
