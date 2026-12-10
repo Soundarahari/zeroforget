@@ -8,6 +8,7 @@ export type ContextTag =
 export type PriorityLevel = "low" | "medium" | "high";
 export type NagLevel = "normal" | "persistent" | "critical";
 export type ReminderStatus = "pending" | "snoozed" | "completed";
+export type RecurrenceRule = "once" | "weekly" | "monthly";
 export type VaultCategory =
   | "object_location"
   | "iou"
@@ -43,6 +44,40 @@ export function priorityToBehavior(priority: PriorityLevel): {
   };
 }
 
+export function computeNextOccurrenceIso(
+  currentIso: string,
+  recurrence: RecurrenceRule
+): string {
+  const base = new Date(currentIso);
+  const now = new Date();
+  const next = Number.isNaN(base.getTime()) ? new Date() : new Date(base.getTime());
+
+  if (recurrence === "weekly") {
+    do {
+      next.setDate(next.getDate() + 7);
+    } while (next.getTime() <= now.getTime());
+    return next.toISOString();
+  }
+
+  if (recurrence === "monthly") {
+    const targetDay = next.getDate();
+    do {
+      const m = next.getMonth();
+      next.setDate(1);
+      next.setMonth(m + 1);
+      const daysInTargetMonth = new Date(
+        next.getFullYear(),
+        next.getMonth() + 1,
+        0
+      ).getDate();
+      next.setDate(Math.min(targetDay, daysInTargetMonth));
+    } while (next.getTime() <= now.getTime());
+    return next.toISOString();
+  }
+
+  return next.toISOString();
+}
+
 export interface UserProfile {
   id: string;
   display_name: string;
@@ -63,6 +98,7 @@ export interface ReminderItem {
   context_tag: ContextTag;
   due_at: string;
   status: ReminderStatus;
+  recurrence?: RecurrenceRule;
   snooze_count: number;
   priority?: PriorityLevel;
   nag_level: NagLevel;
@@ -118,6 +154,7 @@ export interface ParsedCapture {
   dueAtIso: string;
   contextTag: ContextTag;
   priority: PriorityLevel;
+  recurrence: RecurrenceRule;
   requirePhotoProof: boolean;
   nagLevel: NagLevel;
   vaultCategory: VaultCategory;

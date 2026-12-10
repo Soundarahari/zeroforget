@@ -19,6 +19,7 @@ import {
   type CaptureBucket,
   type ParsedCapture,
   type PriorityLevel,
+  type RecurrenceRule,
   type UserProfile,
 } from "@/types/zeroforget";
 
@@ -131,6 +132,8 @@ function UniversalCaptureModalInner({
         body: JSON.stringify({
           ...payload,
           nowIso: new Date().toISOString(),
+          tzOffsetMinutes: -new Date().getTimezoneOffset(),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           friendNames: friends.map((f) => f.display_name),
         }),
       });
@@ -576,21 +579,55 @@ function UniversalCaptureModalInner({
             )}
 
             {(parsed.bucket === "reminder" || parsed.bucket === "friend_task") && (
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">
-                  Remind At
-                </label>
-                <input
-                  type="datetime-local"
-                  value={toLocalDatetimeInput(parsed.dueAtIso)}
-                  onChange={(e) => {
-                    const d = new Date(e.target.value);
-                    if (!Number.isNaN(d.getTime())) {
-                      setParsed({ ...parsed, dueAtIso: d.toISOString() });
-                    }
-                  }}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">
+                    Remind At
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={toLocalDatetimeInput(parsed.dueAtIso)}
+                    onChange={(e) => {
+                      const d = new Date(e.target.value);
+                      if (!Number.isNaN(d.getTime())) {
+                        setParsed({ ...parsed, dueAtIso: d.toISOString() });
+                      }
+                    }}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-zinc-400">
+                    Repeat Schedule
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: "once", label: "Once" },
+                        { id: "weekly", label: "Weekly" },
+                        { id: "monthly", label: "Monthly" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setParsed({
+                            ...parsed,
+                            recurrence: opt.id as RecurrenceRule,
+                          })
+                        }
+                        className={`rounded-xl py-2 text-xs font-bold transition ${
+                          parsed.recurrence === opt.id
+                            ? "bg-amber-500 text-zinc-950"
+                            : "border border-zinc-700 bg-zinc-950 text-zinc-300"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

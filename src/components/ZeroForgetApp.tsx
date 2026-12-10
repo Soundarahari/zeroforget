@@ -23,15 +23,19 @@ import {
   Users,
   Vault,
 } from "lucide-react";
-import type {
-  DailyCheckItem,
-  NudgeItem,
-  ParsedCapture,
-  ReminderItem,
-  RitualSlot,
-  UserProfile,
-  VaultCategory,
-  VaultItem,
+import {
+  computeNextOccurrenceIso,
+  priorityToBehavior,
+  type DailyCheckItem,
+  type NudgeItem,
+  type ParsedCapture,
+  type PriorityLevel,
+  type RecurrenceRule,
+  type ReminderItem,
+  type RitualSlot,
+  type UserProfile,
+  type VaultCategory,
+  type VaultItem,
 } from "@/types/zeroforget";
 import {
   EMPTY_ZEROFORGET_STATE,
@@ -470,6 +474,7 @@ export function ZeroForgetApp() {
         context_tag: parsed.contextTag,
         due_at: parsed.dueAtIso,
         status: "pending",
+        recurrence: parsed.recurrence,
         snooze_count: 0,
         priority: parsed.priority,
         nag_level: parsed.nagLevel,
@@ -487,6 +492,7 @@ export function ZeroForgetApp() {
         context_tag: parsed.contextTag,
         due_at: parsed.dueAtIso,
         status: "pending",
+        recurrence: parsed.recurrence,
         snooze_count: 0,
         priority: parsed.priority,
         nag_level: parsed.nagLevel,
@@ -544,14 +550,33 @@ export function ZeroForgetApp() {
         ? await uploadProofImage(services.storage, authUserId, proofDataUrl)
         : proofDataUrl;
     const nowIso = new Date().toISOString();
+    const isRecurring =
+      rem.recurrence === "weekly" || rem.recurrence === "monthly";
+    const nextDue = isRecurring
+      ? computeNextOccurrenceIso(rem.due_at, rem.recurrence!)
+      : null;
+
+    firedAlarmIdsRef.current.delete(`${rem.id}:${rem.due_at}`);
 
     if (isCloudActive && services && authUserId) {
-      await updateDoc(doc(services.db, "reminders", rem.id), {
-        status: "completed",
-        completed_at: nowIso,
-        proof_photo_url: proofUrl ?? null,
-        proof_captured_at: proofUrl ? nowIso : null,
-      });
+      if (isRecurring && nextDue) {
+        await updateDoc(doc(services.db, "reminders", rem.id), {
+          status: "pending",
+          due_at: nextDue,
+          snooze_count: 0,
+          escalated_at: null,
+          completed_at: nowIso,
+          proof_photo_url: proofUrl ?? rem.proof_photo_url ?? null,
+          proof_captured_at: proofUrl ? nowIso : rem.proof_captured_at ?? null,
+        });
+      } else {
+        await updateDoc(doc(services.db, "reminders", rem.id), {
+          status: "completed",
+          completed_at: nowIso,
+          proof_photo_url: proofUrl ?? null,
+          proof_captured_at: proofUrl ? nowIso : null,
+        });
+      }
 
       if (rem.escalation_buddy_id) {
         await addDoc(collection(services.db, "nudges"), {
@@ -573,22 +598,71 @@ export function ZeroForgetApp() {
           ...prev.profile,
           reliability_score: Math.min(100, prev.profile.reliability_score + 1),
         },
-        reminders: prev.reminders.map((r) =>
-          r.id === rem.id
-            ? {
-                ...r,
-                status: "completed",
-                completed_at: nowIso,
-                proof_photo_url: proofUrl ?? null,
-                proof_captured_at: proofUrl ? nowIso : null,
-              }
-            : r
-        ),
+        reminders: prev.reminders.map((r) => {
+          if (r.id !== rem.id) return r;
+          if (isRecurring && nextDue) {
+            return {
+              ...r,
+              status: "pending",
+              due_at: nextDue,
+              snooze_count: 0,
+              escalated_at: null,
+              completed_at: nowIso,
+              proof_photo_url: proofUrl ?? r.proof_photo_url ?? null,
+              proof_captured_at: proofUrl ? nowIso : r.proof_captured_at ?? null,
+            };
+          }
+          return {
+            ...r,
+            status: "completed",
+            completed_at: nowIso,
+            proof_photo_url: proofUrl ?? null,
+            proof_captured_at: proofUrl ? nowIso : null,
+          };
+        }),
       }));
     }
 
     setAlarmReminder(null);
-    showToast(proofUrl ? "Verified with Live Photo Proof ✓" : "Completed ✓");
+    if (isRecurring && nextDue) {
+      showToast(
+        `Completed ✓ Next ${rem.recurrence} due: ${new Date(
+          nextDue
+        ).toLocaleDateString()}`
+      );
+    } else {
+      showToast(proofUrl ? "Verified with Live Photo Proof ✓" : "Completed ✓");
+    }
+  }
+
+  async function handleQuickPreset(preset: {
+    title: string;
+    recurrence: RecurrenceRule;
+    priority: PriorityLevel;
+    daysAhead: number;
+  }) {
+    const due = new Date();
+    due.setDate(due.getDate() + preset.daysAhead);
+    due.setHours(9, 0, 0, 0);
+    const behavior = priorityToBehavior(preset.priority);
+
+    await handleSaveParsed(
+      {
+        bucket: "reminder",
+        title: preset.title,
+        rawTranscript: preset.title,
+        dueAtIso: due.toISOString(),
+        contextTag: "Anytime",
+        priority: preset.priority,
+        recurrence: preset.recurrence,
+        requirePhotoProof: behavior.requirePhotoProof,
+        nagLevel: behavior.nagLevel,
+        vaultCategory: "note",
+        ritualSlot: "morning",
+        engine: "offline",
+      },
+      {}
+    );
   }
 
   function handleCompleteReminderClick(rem: ReminderItem) {
@@ -912,6 +986,7 @@ export function ZeroForgetApp() {
                 onComplete={handleCompleteReminderClick}
                 onTriggerAlarm={(rem) => setAlarmReminder(rem)}
                 onEscalate={(rem) => void handleEscalateReminder(rem)}
+                onQuickPreset={(preset) => void handleQuickPreset(preset)}
               />
             )}
 

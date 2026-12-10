@@ -1,12 +1,36 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import { parseCaptureOffline } from "@/lib/offline-parser";
-import { priorityToBehavior, type ParsedCapture, type PriorityLevel } from "@/types/zeroforget";
+import {
+  priorityToBehavior,
+  type ParsedCapture,
+  type PriorityLevel,
+  type RecurrenceRule,
+} from "@/types/zeroforget";
+
+function formatOffset(offsetMinutes: number): string {
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMinutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${sign}${hh}:${mm}`;
+}
+
+function formatLocalWallClock(now: Date, offsetMinutes: number): string {
+  const local = new Date(now.getTime() + offsetMinutes * 60 * 1000);
+  const yyyy = local.getUTCFullYear();
+  const mon = String(local.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(local.getUTCDate()).padStart(2, "0");
+  const hh = String(local.getUTCHours()).padStart(2, "0");
+  const min = String(local.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}-${mon}-${dd}T${hh}:${min}:00${formatOffset(offsetMinutes)}`;
+}
 
 export async function POST(req: Request) {
   let fallbackText = "";
   let fallbackNow = new Date();
   let fallbackFriends: string[] = [];
+  let fallbackTzOffset = 330; // Default IST +05:30
 
   try {
     const body = (await req.json()) as {
@@ -14,10 +38,18 @@ export async function POST(req: Request) {
       audioBase64?: string;
       mimeType?: string;
       nowIso?: string;
+      tzOffsetMinutes?: number;
+      timeZone?: string;
       friendNames?: string[];
     };
 
     const now = body.nowIso ? new Date(body.nowIso) : new Date();
+    const tzOffsetMinutes =
+      typeof body.tzOffsetMinutes === "number" ? body.tzOffsetMinutes : 330;
+    const offsetStr = formatOffset(tzOffsetMinutes);
+    const localNowWall = formatLocalWallClock(now, tzOffsetMinutes);
+    const timeZone = body.timeZone || "Asia/Kolkata";
+
     const friendNames = Array.isArray(body.friendNames) ? body.friendNames : [];
     const textInput = (body.text ?? "").trim();
     const audioBase64 = body.audioBase64;
@@ -27,13 +59,15 @@ export async function POST(req: Request) {
     fallbackText = textInput;
     fallbackNow = now;
     fallbackFriends = friendNames;
+    fallbackTzOffset = tzOffsetMinutes;
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       const fallback = parseCaptureOffline(
         textInput || "Voice note (configure GEMINI_API_KEY for audio transcription)",
         now,
-        friendNames
+        friendNames,
+        tzOffsetMinutes
       );
       return NextResponse.json({
         parsed: fallback,
@@ -45,24 +79,31 @@ export async function POST(req: Request) {
     const ai = new GoogleGenAI({ apiKey });
 
     const systemPrompt = `You are ZeroForget's accurate Tanglish (Tamil + English), Tamil, and Indian English voice & memory parser.
-Current local ISO timestamp: ${now.toISOString()}.
+CRITICAL TIMEZONE RULES:
+- The user's local timezone is "${timeZone}" (UTC offset "${offsetStr}").
+- Their current local wall-clock time is: ${localNowWall}.
+- You MUST format "dueAtIso" in the user's LOCAL wall-clock time WITH the explicit offset "${offsetStr}" (for example: "2026-12-10T17:00:00${offsetStr}"), NEVER end it with "Z" or treat local spoken hours as UTC!
+- Examples in ${timeZone} (${offsetStr}):
+  - If current local time is 15:53 and user says "5 maniku" or "5 o'clock", 5:00 AM is already past so use 5:00 PM today: "2026-12-10T17:00:00${offsetStr}".
+  - If user says "naalaiku morning 8 maniku", use tomorrow 08:00:00${offsetStr}.
+  - If user says "in 20 mins", add 20 minutes to ${localNowWall} keeping ${offsetStr}.
+  - If no time is mentioned, default to +30 minutes from ${localNowWall} keeping ${offsetStr}.
+
 Known linked friends: ${friendNames.length ? friendNames.join(", ") : "None yet"}.
 
-Audio & Tanglish transcription rules:
-- Listen very carefully to the exact spoken words. Expect natural South Indian / Tamil-accented English and code-switched Tanglish:
-  e.g. "naalaiku" (tomorrow), "innaiku" (today), "kaalaila" (morning), "madhiyam" (afternoon), "saayangalam" (evening), "raathri" (night), "maniku" (o'clock), "nimisham" (minutes), "pannanum" (must do), "vaanganum" (must buy), "kudukkanum" (must give/return), "thiruppi" (return), "vechiruken" / "vechen" (kept/placed in), "marakkadha" (don't forget).
-- Put the faithful transcription of what the user actually said into "rawTranscript".
-- Put a short, crystal-clear action summary into "title".
-- Convert relative times ("naalaiku 8 maniku", "in 20 mins", "tonight 9", "evening 6") into a valid ISO-8601 timestamp relative to ${now.toISOString()}. If no time is specified for a reminder, default to +30 minutes.
+Audio & Tanglish rules:
+- Listen carefully to South Indian / Tamil-accented English and Tanglish: "naalaiku" (tomorrow), "innaiku" (today), "kaalaila" (morning), "madhiyam" (afternoon), "saayangalam" (evening), "raathri" (night), "maniku" (o'clock), "nimisham" (minutes), "vaaram" (week), "maasam" (month), "pannanum" (must do), "vaanganum" (must buy), "kudukkanum" (must give/return), "vechiruken" (kept in).
+- Put the faithful transcription of what the user said into "rawTranscript".
+- Put a concise action title into "title".
+- Choose "recurrence":
+  - "weekly": weekly tasks like "AI credit weekly limit renewal", "every Monday/Sunday", "weekly once", "vaaram oru thadava".
+  - "monthly": monthly bills/recharges like "monthly mobile recharge", "rent due", "every month 5th", "maasam maasam".
+  - "once": one-time tasks.
 - Choose "priority":
   - "high": urgent, safety/security/health ("lock", "gate", "stove", "gas", "medicine", "key", "passport", "return item", "urgent", "must", or mentions "photo"/"proof")
-  - "medium": important tasks, bills, calls, friend promises
+  - "medium": important recurring bills/recharges/AI credit resets, calls, friend promises
   - "low": casual errands or minor notes
-- Choose "bucket":
-  - "reminder": future task or promise to do
-  - "vault": where an object was kept ("blue bag la vechiruken"), parked spot, money IOU, or fleeting idea
-  - "daily": recurring daily habit ("daily", "dinamum", "every day")
-  - "friend_task": explicitly assigning a reminder to one of the known friends.`;
+- Choose "bucket": "reminder" | "vault" | "daily" | "friend_task".`;
 
     const contents: Array<
       | { text: string }
@@ -77,7 +118,7 @@ Audio & Tanglish transcription rules:
         },
       });
       contents.push({
-        text: `${systemPrompt}\n\nListen to the audio above, transcribe it accurately (without guessing unrelated words), and return the structured JSON.`,
+        text: `${systemPrompt}\n\nListen to the audio above, transcribe it accurately, and return the structured JSON with local offset ${offsetStr}.`,
       });
     } else {
       contents.push({
@@ -115,6 +156,10 @@ Audio & Tanglish transcription rules:
               type: Type.STRING,
               enum: ["low", "medium", "high"],
             },
+            recurrence: {
+              type: Type.STRING,
+              enum: ["once", "weekly", "monthly"],
+            },
             requirePhotoProof: { type: Type.BOOLEAN },
             vaultCategory: {
               type: Type.STRING,
@@ -135,6 +180,7 @@ Audio & Tanglish transcription rules:
             "dueAtIso",
             "contextTag",
             "priority",
+            "recurrence",
             "requirePhotoProof",
             "vaultCategory",
             "ritualSlot",
@@ -150,16 +196,30 @@ Audio & Tanglish transcription rules:
 
     const data = JSON.parse(rawJson) as Omit<ParsedCapture, "engine" | "nagLevel">;
     const priority: PriorityLevel = data.priority || "medium";
+    const recurrence: RecurrenceRule = data.recurrence || "once";
     const behavior = priorityToBehavior(priority);
+
+    // Normalize dueAtIso: if Gemini omitted offset/Z, append user's offsetStr before converting to UTC ISO
+    let normalizedDue = data.dueAtIso || "";
+    if (
+      normalizedDue &&
+      !normalizedDue.endsWith("Z") &&
+      !/[+-]\d{2}:\d{2}$/.test(normalizedDue)
+    ) {
+      normalizedDue = `${normalizedDue}${offsetStr}`;
+    }
+    const parsedDateMs = Date.parse(normalizedDue);
+    const safeDueIso = Number.isNaN(parsedDateMs)
+      ? new Date(now.getTime() + 30 * 60 * 1000).toISOString()
+      : new Date(parsedDateMs).toISOString();
 
     const parsed: ParsedCapture = {
       ...data,
       priority,
+      recurrence,
       nagLevel: behavior.nagLevel,
       requirePhotoProof: behavior.requirePhotoProof || Boolean(data.requirePhotoProof),
-      dueAtIso: Number.isNaN(Date.parse(data.dueAtIso))
-        ? new Date(now.getTime() + 30 * 60 * 1000).toISOString()
-        : data.dueAtIso,
+      dueAtIso: safeDueIso,
       engine: "gemini",
     };
 
@@ -173,7 +233,8 @@ Audio & Tanglish transcription rules:
         parsed: parseCaptureOffline(
           fallbackText || "Quick voice reminder",
           fallbackNow,
-          fallbackFriends
+          fallbackFriends,
+          fallbackTzOffset
         ),
       },
       { status: 200 }

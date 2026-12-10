@@ -4,34 +4,55 @@ import {
   type ContextTag,
   type ParsedCapture,
   type PriorityLevel,
+  type RecurrenceRule,
   type RitualSlot,
   type VaultCategory,
 } from "@/types/zeroforget";
 
-function parseHourFromText(lower: string): number | null {
+function parseTimeFromText(
+  lower: string,
+  localCurrentHour: number,
+  localCurrentMinute: number,
+  isTomorrow: boolean
+): { hour: number; minute: number } | null {
+  // Matches "5 maniku", "5:30 maniku", "5 mani"
   const manikuMatch = lower.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:maniku|mani)/);
   if (manikuMatch) {
     let h = parseInt(manikuMatch[1], 10);
-    if (
-      (lower.includes("evening") ||
-        lower.includes("night") ||
-        lower.includes("raathri") ||
-        lower.includes("saayangalam") ||
-        lower.includes("pm")) &&
-      h < 12
-    ) {
+    const m = manikuMatch[2] ? parseInt(manikuMatch[2], 10) : 0;
+
+    const explicitMorning =
+      lower.includes("morning") || lower.includes("kaalaila") || lower.includes("am");
+    const explicitEvening =
+      lower.includes("evening") ||
+      lower.includes("night") ||
+      lower.includes("raathri") ||
+      lower.includes("saayangalam") ||
+      lower.includes("pm");
+
+    if (explicitEvening && h < 12) {
       h += 12;
+    } else if (!explicitMorning && h < 12) {
+      // If speaking today at 15:53 and user says "5 maniku", 5 AM has passed -> 17:00 (5 PM)
+      if (
+        !isTomorrow &&
+        (h < localCurrentHour || (h === localCurrentHour && m <= localCurrentMinute)) &&
+        h + 12 >= localCurrentHour
+      ) {
+        h += 12;
+      }
     }
-    return h;
+    return { hour: h, minute: m };
   }
 
   const amPmMatch = lower.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)/);
   if (amPmMatch) {
     let h = parseInt(amPmMatch[1], 10);
+    const m = amPmMatch[2] ? parseInt(amPmMatch[2], 10) : 0;
     const period = amPmMatch[3];
     if (period === "pm" && h < 12) h += 12;
     if (period === "am" && h === 12) h = 0;
-    return h;
+    return { hour: h, minute: m };
   }
 
   return null;
@@ -40,19 +61,24 @@ function parseHourFromText(lower: string): number | null {
 export function parseCaptureOffline(
   rawText: string,
   now = new Date(),
-  friendNames: string[] = []
+  friendNames: string[] = [],
+  tzOffsetMinutes = 330 // Default IST +05:30 if caller didn't specify
 ): ParsedCapture {
   const cleaned = rawText.trim() || "Quick reminder";
   const lower = cleaned.toLowerCase();
 
-  const due = new Date(now.getTime() + 30 * 60 * 1000);
+  // Work in user's shifted local wall-clock time via UTC getters/setters so server UTC never shifts hours
+  const shiftMs = tzOffsetMinutes * 60 * 1000;
+  const localNow = new Date(now.getTime() + shiftMs);
+  const localDue = new Date(localNow.getTime() + 30 * 60 * 1000);
+
   const minMatch = lower.match(/(?:in\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes|nimisham)/);
   const hrMatch = lower.match(/(?:in\s+)?(\d{1,2})\s*(?:hr|hrs|hour|hours|mani\s*neram)/);
 
   if (minMatch) {
-    due.setTime(now.getTime() + parseInt(minMatch[1], 10) * 60 * 1000);
+    localDue.setTime(localNow.getTime() + parseInt(minMatch[1], 10) * 60 * 1000);
   } else if (hrMatch) {
-    due.setTime(now.getTime() + parseInt(hrMatch[1], 10) * 60 * 60 * 1000);
+    localDue.setTime(localNow.getTime() + parseInt(hrMatch[1], 10) * 60 * 60 * 1000);
   } else {
     const isTomorrow =
       lower.includes("naalaiku") ||
@@ -61,25 +87,33 @@ export function parseCaptureOffline(
       lower.includes("tmrw");
 
     if (isTomorrow) {
-      due.setDate(due.getDate() + 1);
+      localDue.setUTCDate(localDue.getUTCDate() + 1);
     }
 
-    const explicitHour = parseHourFromText(lower);
-    if (explicitHour !== null) {
-      due.setHours(explicitHour, 0, 0, 0);
-      if (!isTomorrow && due.getTime() <= now.getTime()) {
-        due.setDate(due.getDate() + 1);
+    const explicitTime = parseTimeFromText(
+      lower,
+      localNow.getUTCHours(),
+      localNow.getUTCMinutes(),
+      isTomorrow
+    );
+
+    if (explicitTime !== null) {
+      localDue.setUTCHours(explicitTime.hour, explicitTime.minute, 0, 0);
+      if (!isTomorrow && localDue.getTime() <= localNow.getTime()) {
+        localDue.setUTCDate(localDue.getUTCDate() + 1);
       }
     } else if (lower.includes("morning") || lower.includes("kaalaila")) {
-      due.setHours(8, 30, 0, 0);
+      localDue.setUTCHours(8, 30, 0, 0);
     } else if (lower.includes("afternoon") || lower.includes("madhiyam")) {
-      due.setHours(13, 30, 0, 0);
+      localDue.setUTCHours(13, 30, 0, 0);
     } else if (lower.includes("evening") || lower.includes("saayangalam")) {
-      due.setHours(18, 30, 0, 0);
+      localDue.setUTCHours(18, 30, 0, 0);
     } else if (lower.includes("night") || lower.includes("tonight") || lower.includes("raathri")) {
-      due.setHours(21, 0, 0, 0);
+      localDue.setUTCHours(21, 0, 0, 0);
     }
   }
+
+  const dueUtc = new Date(localDue.getTime() - shiftMs);
 
   const matchedFriend = friendNames.find((name) =>
     lower.includes(name.toLowerCase())
@@ -87,6 +121,28 @@ export function parseCaptureOffline(
 
   const amountMatch = lower.match(/(?:rs\.?|₹|inr)?\s*(\d{2,6})\s*(?:rs|rupees|₹)?/);
   const amountInr = amountMatch ? parseInt(amountMatch[1], 10) : undefined;
+
+  let recurrence: RecurrenceRule = "once";
+  if (
+    lower.includes("weekly") ||
+    lower.includes("every week") ||
+    lower.includes("vaaram") ||
+    lower.includes("ai credit") ||
+    lower.includes("credit limit") ||
+    lower.includes("weekly once")
+  ) {
+    recurrence = "weekly";
+  } else if (
+    lower.includes("monthly") ||
+    lower.includes("every month") ||
+    lower.includes("maasam") ||
+    lower.includes("recharge") ||
+    lower.includes("rent") ||
+    lower.includes("eb bill") ||
+    lower.includes("due")
+  ) {
+    recurrence = "monthly";
+  }
 
   let bucket: CaptureBucket = "reminder";
   let vaultCategory: VaultCategory = "note";
@@ -183,6 +239,7 @@ export function parseCaptureOffline(
   ) {
     priority = "high";
   } else if (
+    recurrence !== "once" ||
     matchedFriend ||
     lower.includes("medium") ||
     lower.includes("pay") ||
@@ -197,9 +254,10 @@ export function parseCaptureOffline(
     bucket,
     title: cleaned.charAt(0).toUpperCase() + cleaned.slice(1),
     rawTranscript: cleaned,
-    dueAtIso: due.toISOString(),
+    dueAtIso: dueUtc.toISOString(),
     contextTag,
     priority,
+    recurrence,
     requirePhotoProof: behavior.requirePhotoProof || explicitProof,
     nagLevel: behavior.nagLevel,
     vaultCategory,

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   Bell,
+  CalendarClock,
   Camera,
   CheckCircle2,
   Copy,
@@ -15,6 +16,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
+import { downloadWeeklyWakeupIcs } from "@/lib/weekly-wakeup";
 import type {
   DailyCheckItem,
   NudgeItem,
@@ -253,6 +255,27 @@ export function CircleDailyTab({
             </button>
           </div>
         </form>
+
+        {/* Weekly WebApp Wake-Up Card */}
+        <div className="flex flex-col gap-2 rounded-2xl border border-sky-500/30 bg-sky-950/20 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
+              <CalendarClock className="h-4 w-4" />
+              Weekly WebApp Wake-Up (Never Go Dormant)
+            </p>
+            <p className="mt-0.5 text-[11px] text-zinc-400">
+              Vercel wakes the server every Monday 9:00 AM IST. Add the weekly
+              phone calendar alarm so your phone opens ZeroForget too.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => downloadWeeklyWakeupIcs(window.location.origin)}
+            className="shrink-0 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-sky-400"
+          >
+            Add Weekly Phone Alarm (.ics)
+          </button>
+        </div>
       </section>
 
       {/* SECTION 2: Friend Circle & Multi-User Linking */}

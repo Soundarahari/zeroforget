@@ -3,15 +3,25 @@
 import { useState } from "react";
 import {
   BellRing,
+  CalendarClock,
   Camera,
   CheckCircle2,
   Clock,
   Flame,
   MapPin,
+  Repeat,
   ShieldCheck,
+  Smartphone,
+  Sparkles,
   Users,
 } from "lucide-react";
-import type { ContextTag, ReminderItem, UserProfile } from "@/types/zeroforget";
+import type {
+  ContextTag,
+  PriorityLevel,
+  RecurrenceRule,
+  ReminderItem,
+  UserProfile,
+} from "@/types/zeroforget";
 
 interface RemindersTabProps {
   currentUserId: string;
@@ -21,6 +31,12 @@ interface RemindersTabProps {
   onComplete: (reminder: ReminderItem) => void;
   onTriggerAlarm: (reminder: ReminderItem) => void;
   onEscalate: (reminder: ReminderItem) => void;
+  onQuickPreset: (preset: {
+    title: string;
+    recurrence: RecurrenceRule;
+    priority: PriorityLevel;
+    daysAhead: number;
+  }) => void;
 }
 
 const CONTEXT_FILTERS: Array<"All" | ContextTag> = [
@@ -64,6 +80,7 @@ export function RemindersTab({
   onComplete,
   onTriggerAlarm,
   onEscalate,
+  onQuickPreset,
 }: RemindersTabProps) {
   const [contextFilter, setContextFilter] = useState<"All" | ContextTag>("All");
   const [snoozeOpenId, setSnoozeOpenId] = useState<string | null>(null);
@@ -111,16 +128,68 @@ export function RemindersTab({
         })}
       </div>
 
+      {/* Quick Weekly & Monthly Presets */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() =>
+            onQuickPreset({
+              title: "AI Credit Weekly Limit Renewal Check",
+              recurrence: "weekly",
+              priority: "medium",
+              daysAhead: 7,
+            })
+          }
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          + Weekly AI Credit Renewal
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onQuickPreset({
+              title: "Monthly Mobile Recharge & Bill Due",
+              recurrence: "monthly",
+              priority: "high",
+              daysAhead: 28,
+            })
+          }
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20"
+        >
+          <Smartphone className="h-3.5 w-3.5" />
+          + Monthly Recharge Due
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            onQuickPreset({
+              title: "Weekly WebApp Wake-Up & Sync Review",
+              recurrence: "weekly",
+              priority: "medium",
+              daysAhead: 7,
+            })
+          }
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+        >
+          <CalendarClock className="h-3.5 w-3.5" />
+          + Weekly App Wake-Up
+        </button>
+      </div>
+
       {/* Active Reminders */}
       <div className="space-y-3">
         {activeReminders.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-zinc-800 bg-zinc-900/40 p-8 text-center">
             <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-emerald-400" />
             <p className="text-sm font-semibold text-white">
-              Zero pending items here
+              Zero pending reminders
             </p>
             <p className="mt-1 text-xs text-zinc-400">
-              Tap the mic button below to speak a Tanglish reminder or memory.
+              Tap &ldquo;Speak Tanglish / Add&rdquo; below or pick a Weekly /
+              Monthly quick template above.
             </p>
           </div>
         ) : (
@@ -154,6 +223,13 @@ export function RemindersTab({
                         {due.label}
                       </span>
 
+                      {rem.recurrence && rem.recurrence !== "once" && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold capitalize text-sky-300">
+                          <Repeat className="h-3 w-3" />
+                          {rem.recurrence}
+                        </span>
+                      )}
+
                       <span className="inline-flex items-center gap-1 rounded-full bg-zinc-800/80 px-2.5 py-0.5 text-[11px] text-zinc-300">
                         <MapPin className="h-3 w-3 text-sky-400" />
                         {rem.context_tag}
@@ -169,7 +245,7 @@ export function RemindersTab({
                       {rem.nag_level === "critical" && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                           <Flame className="h-3 w-3" />
-                          Critical
+                          High
                         </span>
                       )}
                     </div>
@@ -185,6 +261,15 @@ export function RemindersTab({
                     )}
 
                     <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-zinc-400">
+                      <span>
+                        Due{" "}
+                        {new Date(rem.due_at).toLocaleString([], {
+                          month: "short",
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                      </span>
                       {isAssignedToFriend && assignee && (
                         <span className="text-sky-300">
                           Assigned to <strong>{assignee.display_name}</strong>
@@ -264,7 +349,7 @@ export function RemindersTab({
                         {opt.label}
                       </button>
                     ))}
-                    {buddy && !rem.escalated_at && (
+                    {buddy && !reminderHasEscalation(rem) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -330,4 +415,8 @@ export function RemindersTab({
       )}
     </div>
   );
+}
+
+function reminderHasEscalation(rem: ReminderItem): boolean {
+  return Boolean(rem.escalated_at);
 }
