@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Profiles: any signed-in user can look up a friend by friend_code, only owner writes
+    match /profiles/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Friendships: participants array contains both UIDs
+    match /friendships/{friendshipId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if signedIn() && request.auth.uid in request.resource.data.participants;
+      allow delete: if signedIn() && request.auth.uid in resource.data.participants;
+    }
+
+    // Reminders: visible_to array includes owner, assignee, and optional escalation buddy
+    match /reminders/{reminderId} {
+      allow read, update: if signedIn() && request.auth.uid in resource.data.visible_to;
+      allow create: if signedIn()
+        && request.resource.data.owner_id == request.auth.uid
+        && request.auth.uid in request.resource.data.visible_to;
+      allow delete: if signedIn() && resource.data.owner_id == request.auth.uid;
+    }
+
+    // Memory Vault: strictly private to owner
+    match /vault_items/{itemId} {
+      allow read, update, delete: if signedIn() && resource.data.owner_id == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.owner_id == request.auth.uid;
+    }
+
+    // Daily Checks: strictly private to owner
+    match /daily_checks/{checkId} {
+      allow read, update, delete: if signedIn() && resource.data.owner_id == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.owner_id == request.auth.uid;
+    }
+
+    // Nudges & Escalations: visible to sender and recipient
+    match /nudges/{nudgeId} {
+      allow read, update: if signedIn() && request.auth.uid in resource.data.participants;
+      allow create: if signedIn()
+        && request.resource.data.sender_id == request.auth.uid
+        && request.auth.uid in request.resource.data.participants;
+    }
+  }
+}

@@ -1,0 +1,100 @@
+export type ContextTag =
+  | "Leaving Home"
+  | "Outside / Store"
+  | "At Work"
+  | "Home"
+  | "Anytime";
+
+export type NagLevel = "normal" | "persistent" | "critical";
+export type ReminderStatus = "pending" | "snoozed" | "completed";
+export type VaultCategory =
+  | "object_location"
+  | "iou"
+  | "parked"
+  | "idea"
+  | "note";
+export type RitualSlot = "morning" | "leaving_home" | "night";
+export type CaptureBucket = "reminder" | "vault" | "daily" | "friend_task";
+
+export interface UserProfile {
+  id: string;
+  display_name: string;
+  email?: string | null;
+  friend_code: string;
+  reliability_score: number;
+  streak_days: number;
+  avatar_color: string;
+}
+
+export interface ReminderItem {
+  id: string;
+  owner_id: string;
+  assignee_id: string;
+  escalation_buddy_id?: string | null;
+  title: string;
+  raw_transcript?: string | null;
+  context_tag: ContextTag;
+  due_at: string;
+  status: ReminderStatus;
+  snooze_count: number;
+  nag_level: NagLevel;
+  require_photo_proof: boolean;
+  proof_photo_url?: string | null;
+  proof_captured_at?: string | null;
+  completed_at?: string | null;
+  escalated_at?: string | null;
+  created_at: string;
+}
+
+export interface VaultItem {
+  id: string;
+  owner_id: string;
+  title: string;
+  notes?: string | null;
+  category: VaultCategory;
+  raw_transcript?: string | null;
+  photo_url?: string | null;
+  person_name?: string | null;
+  amount_inr?: number | null;
+  created_at: string;
+}
+
+export interface DailyCheckItem {
+  id: string;
+  owner_id: string;
+  title: string;
+  ritual_slot: RitualSlot;
+  require_photo_proof: boolean;
+  last_completed_date?: string | null;
+  last_completed_at?: string | null;
+  last_proof_url?: string | null;
+  streak: number;
+  created_at: string;
+}
+
+export interface NudgeItem {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  reminder_id?: string | null;
+  message: string;
+  kind: "nudge" | "escalation" | "proof_verified";
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface ParsedCapture {
+  bucket: CaptureBucket;
+  title: string;
+  rawTranscript: string;
+  dueAtIso: string;
+  contextTag: ContextTag;
+  requirePhotoProof: boolean;
+  nagLevel: NagLevel;
+  vaultCategory: VaultCategory;
+  ritualSlot: RitualSlot;
+  personName?: string;
+  amountInr?: number;
+  notes?: string;
+  engine: "gemini" | "offline";
+}
