@@ -126,72 +126,87 @@ Audio & Tanglish rules:
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents,
-      config: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            bucket: {
-              type: Type.STRING,
-              enum: ["reminder", "vault", "daily", "friend_task"],
-            },
-            title: { type: Type.STRING },
-            rawTranscript: { type: Type.STRING },
-            dueAtIso: { type: Type.STRING },
-            contextTag: {
-              type: Type.STRING,
-              enum: [
-                "Leaving Home",
-                "Outside / Store",
-                "At Work",
-                "Home",
-                "Anytime",
+    const modelsToTry = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+    let rawJson: string | undefined;
+    let lastModelErr: unknown;
+
+    for (const modelName of modelsToTry) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                bucket: {
+                  type: Type.STRING,
+                  enum: ["reminder", "vault", "daily", "friend_task"],
+                },
+                title: { type: Type.STRING },
+                rawTranscript: { type: Type.STRING },
+                dueAtIso: { type: Type.STRING },
+                contextTag: {
+                  type: Type.STRING,
+                  enum: [
+                    "Leaving Home",
+                    "Outside / Store",
+                    "At Work",
+                    "Home",
+                    "Anytime",
+                  ],
+                },
+                priority: {
+                  type: Type.STRING,
+                  enum: ["low", "medium", "high"],
+                },
+                recurrence: {
+                  type: Type.STRING,
+                  enum: ["once", "weekly", "monthly"],
+                },
+                requirePhotoProof: { type: Type.BOOLEAN },
+                vaultCategory: {
+                  type: Type.STRING,
+                  enum: ["object_location", "iou", "parked", "idea", "note"],
+                },
+                ritualSlot: {
+                  type: Type.STRING,
+                  enum: ["morning", "leaving_home", "night"],
+                },
+                personName: { type: Type.STRING },
+                amountInr: { type: Type.NUMBER },
+                notes: { type: Type.STRING },
+              },
+              required: [
+                "bucket",
+                "title",
+                "rawTranscript",
+                "dueAtIso",
+                "contextTag",
+                "priority",
+                "recurrence",
+                "requirePhotoProof",
+                "vaultCategory",
+                "ritualSlot",
               ],
             },
-            priority: {
-              type: Type.STRING,
-              enum: ["low", "medium", "high"],
-            },
-            recurrence: {
-              type: Type.STRING,
-              enum: ["once", "weekly", "monthly"],
-            },
-            requirePhotoProof: { type: Type.BOOLEAN },
-            vaultCategory: {
-              type: Type.STRING,
-              enum: ["object_location", "iou", "parked", "idea", "note"],
-            },
-            ritualSlot: {
-              type: Type.STRING,
-              enum: ["morning", "leaving_home", "night"],
-            },
-            personName: { type: Type.STRING },
-            amountInr: { type: Type.NUMBER },
-            notes: { type: Type.STRING },
           },
-          required: [
-            "bucket",
-            "title",
-            "rawTranscript",
-            "dueAtIso",
-            "contextTag",
-            "priority",
-            "recurrence",
-            "requirePhotoProof",
-            "vaultCategory",
-            "ritualSlot",
-          ],
-        },
-      },
-    });
+        });
+        if (response.text) {
+          rawJson = response.text;
+          break;
+        }
+      } catch (modelErr) {
+        lastModelErr = modelErr;
+      }
+    }
 
-    const rawJson = response.text;
     if (!rawJson) {
-      throw new Error("Empty response from Gemini");
+      throw lastModelErr instanceof Error
+        ? lastModelErr
+        : new Error("AI models unavailable");
     }
 
     const data = JSON.parse(rawJson) as Omit<ParsedCapture, "engine" | "nagLevel">;
@@ -229,7 +244,8 @@ Audio & Tanglish rules:
     console.error("parse-capture error:", errMsg);
     return NextResponse.json(
       {
-        warning: `Gemini audio/text parse fallback (${errMsg})`,
+        warning:
+          "AI is experiencing high traffic right now — parsed offline cleanly. You can adjust details below.",
         parsed: parseCaptureOffline(
           fallbackText || "Quick voice reminder",
           fallbackNow,

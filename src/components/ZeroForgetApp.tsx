@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import { getRedirectResult, onAuthStateChanged, type User } from "firebase/auth";
+import { ensureFirebaseProfile } from "@/lib/firebase/data";
 import {
   addDoc,
   collection,
@@ -102,6 +103,7 @@ export function ZeroForgetApp() {
 
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+  const [notifGranted, setNotifGranted] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -169,10 +171,17 @@ export function ZeroForgetApp() {
     window.addEventListener("keydown", unlock, { passive: true });
 
     const timer = setTimeout(async () => {
+      if (typeof Notification !== "undefined") {
+        setNotifGranted(Notification.permission === "granted");
+      }
       await refreshConfigAndSession();
 
       const services = getFirebaseServices();
       if (services) {
+        const redirectCred = await getRedirectResult(services.auth).catch(() => null);
+        if (redirectCred?.user) {
+          await ensureFirebaseProfile(services.db, redirectCred.user);
+        }
         unsubAuth = onAuthStateChanged(services.auth, async (user) => {
           setAuthUser(user);
           if (user) {
@@ -808,6 +817,37 @@ export function ZeroForgetApp() {
     void finalizeDailyCheckComplete(check);
   }
 
+  async function handleDeleteReminder(id: string) {
+    if (isCloudActive && authUserId && authUser) {
+      const services = getFirebaseServices();
+      if (services) {
+        await deleteDoc(doc(services.db, "reminders", id));
+      }
+    } else {
+      setState((prev) => ({
+        ...prev,
+        reminders: prev.reminders.filter((r) => r.id !== id),
+      }));
+    }
+    showToast("Reminder deleted");
+  }
+
+  async function handleDeleteDailyCheck(id: string) {
+    if (isCloudActive && authUserId && authUser) {
+      const services = getFirebaseServices();
+      if (services) {
+        await deleteDoc(doc(services.db, "daily_checks", id));
+        await reloadCloudState(authUser);
+      }
+    } else {
+      setState((prev) => ({
+        ...prev,
+        dailyChecks: prev.dailyChecks.filter((d) => d.id !== id),
+      }));
+    }
+    showToast("Daily check removed");
+  }
+
   async function handleQuickAddVault(item: {
     title: string;
     category: VaultCategory;
@@ -982,6 +1022,7 @@ export function ZeroForgetApp() {
       return;
     }
     const perm = await Notification.requestPermission();
+    setNotifGranted(perm === "granted");
     if (perm === "granted") {
       const services = getFirebaseServices();
       if (services && authUserId) {
@@ -1054,19 +1095,14 @@ export function ZeroForgetApp() {
             )}
             <button
               type="button"
-              onClick={handleTestIntenseAlarm}
-              className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25"
-              title="Test Intense Alarm + Camera"
-            >
-              Test Alarm
-            </button>
-            <button
-              type="button"
               onClick={handleEnableNotifications}
-              className="rounded-xl border border-zinc-800 bg-zinc-900 p-2 text-zinc-300 hover:border-zinc-700 hover:text-white"
+              className="relative rounded-xl border border-zinc-800 bg-zinc-900 p-2 text-zinc-300 hover:border-zinc-700 hover:text-white"
               title="Enable Push Alerts"
             >
               <BellRing className="h-4 w-4" />
+              {notifGranted && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-emerald-400" />
+              )}
             </button>
             <button
               type="button"
@@ -1106,6 +1142,7 @@ export function ZeroForgetApp() {
                 friends={state.friends}
                 onSnooze={handleSnoozeReminder}
                 onComplete={handleCompleteReminderClick}
+                onDelete={(id) => void handleDeleteReminder(id)}
                 onTriggerAlarm={(rem) => setAlarmReminder(rem)}
                 onEscalate={(rem) => void handleEscalateReminder(rem)}
               />
@@ -1131,6 +1168,8 @@ export function ZeroForgetApp() {
                 onAddDailyCheck={(item) => void handleAddDailyCheck(item)}
                 onSnoozeRecurring={handleSnoozeReminder}
                 onCompleteRecurring={handleCompleteReminderClick}
+                onDeleteRecurring={(id) => void handleDeleteReminder(id)}
+                onDeleteDailyCheck={(id) => void handleDeleteDailyCheck(id)}
                 onTriggerAlarm={(rem) => setAlarmReminder(rem)}
                 onQuickPreset={(preset) => void handleQuickPreset(preset)}
                 onLinkFriend={handleLinkFriend}
@@ -1262,6 +1301,7 @@ export function ZeroForgetApp() {
         userEmail={authEmail}
         onClose={() => setSetupOpen(false)}
         onAuthChanged={() => void refreshConfigAndSession()}
+        onTestAlarm={handleTestIntenseAlarm}
       />
     </div>
   );

@@ -49,54 +49,47 @@ export function AiAssistantPanel({ state }: AiAssistantPanelProps) {
   }
 
   return (
-    <div className="mb-4 rounded-3xl border border-zinc-800 bg-gradient-to-br from-zinc-900/90 to-zinc-950 p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
-            <BrainCircuit className="h-4 w-4" />
-          </div>
-          <div>
-            <p className="text-xs font-bold text-white">ZeroForget AI Brain</p>
-            <p className="text-[11px] text-zinc-400">
-              Analyzes reminders, vault, daily checks &amp; nudges
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void runAnalyze()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-sky-400 disabled:opacity-50"
-        >
-          {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          Analyze All
-        </button>
-      </div>
-
-      <form onSubmit={handleAsk} className="mt-2.5 flex gap-2">
+    <div className="mb-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-2.5">
+      <form onSubmit={handleAsk} className="flex items-center gap-2">
+        <BrainCircuit className="ml-1 h-4 w-4 shrink-0 text-sky-400" />
         <input
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder='Ask AI: "Where is my key?" or "What am I forgetting today?"'
-          className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+          placeholder='Ask AI: "Where is my key?" or "What is urgent?"'
+          className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder-zinc-500 focus:outline-none"
         />
-        <button
-          type="submit"
-          disabled={loading || !question.trim()}
-          className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-700 disabled:opacity-40"
-        >
-          <Send className="h-3.5 w-3.5" />
-        </button>
+        {question.trim() ? (
+          <button
+            type="submit"
+            disabled={loading}
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-sky-400 disabled:opacity-40"
+          >
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void runAnalyze()}
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+          >
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            AI Analyze
+          </button>
+        )}
       </form>
 
       {expanded && analysis && (
-        <div className="mt-3 space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-3 text-xs">
+        <div className="mt-2.5 space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 text-xs">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-400">
             <span>
               AI Insight ({analysis.engine === "gemini" ? "Gemini 2.5" : "Offline"})

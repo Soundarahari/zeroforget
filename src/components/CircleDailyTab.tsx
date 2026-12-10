@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -50,6 +51,8 @@ interface CircleDailyTabProps {
   }) => void;
   onSnoozeRecurring: (reminder: ReminderItem, minutes: number) => void;
   onCompleteRecurring: (reminder: ReminderItem) => void;
+  onDeleteRecurring: (id: string) => void;
+  onDeleteDailyCheck: (id: string) => void;
   onTriggerAlarm: (reminder: ReminderItem) => void;
   onQuickPreset: (preset: {
     title: string;
@@ -83,6 +86,8 @@ export function CircleDailyTab({
   onAddDailyCheck,
   onSnoozeRecurring,
   onCompleteRecurring,
+  onDeleteRecurring,
+  onDeleteDailyCheck,
   onTriggerAlarm,
   onQuickPreset,
   onLinkFriend,
@@ -294,6 +299,14 @@ export function CircleDailyTab({
                       >
                         <CalendarClock className="h-3.5 w-3.5" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRecurring(rem.id)}
+                        title="Delete routine"
+                        className="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -404,21 +417,31 @@ export function CircleDailyTab({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onCompleteDailyCheck(check)}
-                  className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                    doneToday
-                      ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                      : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
-                  }`}
-                >
-                  {doneToday
-                    ? "Done ✓"
-                    : check.require_photo_proof
-                      ? "Snap Proof"
-                      : "Done"}
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onCompleteDailyCheck(check)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                      doneToday
+                        ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+                    }`}
+                  >
+                    {doneToday
+                      ? "Done ✓"
+                      : check.require_photo_proof
+                        ? "Snap Proof"
+                        : "Done"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteDailyCheck(check.id)}
+                    title="Remove daily check"
+                    className="rounded-xl p-2 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}

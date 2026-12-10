@@ -10,6 +10,7 @@ import {
   Flame,
   MapPin,
   ShieldCheck,
+  Trash2,
   Users,
 } from "lucide-react";
 import type { ContextTag, ReminderItem, UserProfile } from "@/types/zeroforget";
@@ -21,6 +22,7 @@ interface RemindersTabProps {
   friends: UserProfile[];
   onSnooze: (reminder: ReminderItem, minutes: number) => void;
   onComplete: (reminder: ReminderItem) => void;
+  onDelete: (id: string) => void;
   onTriggerAlarm: (reminder: ReminderItem) => void;
   onEscalate: (reminder: ReminderItem) => void;
 }
@@ -64,6 +66,7 @@ export function RemindersTab({
   friends,
   onSnooze,
   onComplete,
+  onDelete,
   onTriggerAlarm,
   onEscalate,
 }: RemindersTabProps) {
@@ -246,6 +249,16 @@ export function RemindersTab({
                     >
                       <CalendarClock className="h-4 w-4" />
                     </button>
+                    {rem.owner_id === currentUserId && (
+                      <button
+                        type="button"
+                        onClick={() => onDelete(rem.id)}
+                        title="Delete reminder"
+                        className="rounded-xl border border-zinc-800 bg-zinc-900 p-2 text-zinc-500 hover:border-rose-500/40 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 

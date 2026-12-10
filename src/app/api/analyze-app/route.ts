@@ -131,34 +131,47 @@ Return concise, practical insights:
 - quickAnswer: direct answer if User Question was provided (e.g. locating an item from vaultItems, summing IOUs, listing reminders).
 - suggestedAction: single concrete next action.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [{ text: prompt }],
-      config: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: { type: Type.STRING },
-            urgentFocus: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            forgottenRisks: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            quickAnswer: { type: Type.STRING },
-            suggestedAction: { type: Type.STRING },
-          },
-          required: ["summary", "urgentFocus", "forgottenRisks", "suggestedAction"],
-        },
-      },
-    });
+    const modelsToTry = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+    let rawText: string | undefined;
 
-    if (!response.text) throw new Error("Empty Gemini analysis");
-    const raw = JSON.parse(response.text) as Omit<AppAnalysisResult, "engine">;
+    for (const modelName of modelsToTry) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ text: prompt }],
+          config: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summary: { type: Type.STRING },
+                urgentFocus: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                forgottenRisks: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                quickAnswer: { type: Type.STRING },
+                suggestedAction: { type: Type.STRING },
+              },
+              required: ["summary", "urgentFocus", "forgottenRisks", "suggestedAction"],
+            },
+          },
+        });
+        if (response.text) {
+          rawText = response.text;
+          break;
+        }
+      } catch {
+        // try next fallback model
+      }
+    }
+
+    if (!rawText) throw new Error("All Gemini models busy");
+    const raw = JSON.parse(rawText) as Omit<AppAnalysisResult, "engine">;
     return NextResponse.json({
       analysis: { ...raw, engine: "gemini" } satisfies AppAnalysisResult,
     });

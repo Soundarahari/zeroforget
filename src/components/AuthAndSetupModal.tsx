@@ -7,9 +7,24 @@ import {
   signOut,
   updateProfile,
 } from "firebase/auth";
-import { CheckCircle2, Flame, KeyRound, LogOut, Sparkles, X } from "lucide-react";
+import {
+  BellRing,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Flame,
+  KeyRound,
+  LogOut,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { getFirebaseServices } from "@/lib/firebase/client";
 import { ensureFirebaseProfile } from "@/lib/firebase/data";
+import {
+  formatAuthError,
+  signInWithGoogleFirebase,
+} from "@/lib/firebase/auth-helpers";
+import { GoogleLogoIcon } from "@/components/LoginScreen";
 
 interface AuthAndSetupModalProps {
   open: boolean;
@@ -19,6 +34,7 @@ interface AuthAndSetupModalProps {
   userEmail?: string | null;
   onClose: () => void;
   onAuthChanged: () => void;
+  onTestAlarm: () => void;
 }
 
 export function AuthAndSetupModal({
@@ -29,15 +45,33 @@ export function AuthAndSetupModal({
   userEmail,
   onClose,
   onAuthChanged,
+  onTestAlarm,
 }: AuthAndSetupModalProps) {
-  const [mode, setMode] = useState<"signin" | "signup">("signup");
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   if (!open) return null;
+
+  async function handleGoogle() {
+    setLoading(true);
+    setMessage(null);
+    try {
+      const outcome = await signInWithGoogleFirebase();
+      if (outcome === "signed_in") {
+        onAuthChanged();
+        onClose();
+      }
+    } catch (err) {
+      setMessage(formatAuthError(err));
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -50,26 +84,24 @@ export function AuthAndSetupModal({
       if (mode === "signup") {
         const cred = await createUserWithEmailAndPassword(
           services.auth,
-          email,
+          email.trim(),
           password
         );
         const name = displayName.trim() || email.split("@")[0];
         await updateProfile(cred.user, { displayName: name });
         await ensureFirebaseProfile(services.db, cred.user, name);
-        onAuthChanged();
-        onClose();
       } else {
         const cred = await signInWithEmailAndPassword(
           services.auth,
-          email,
+          email.trim(),
           password
         );
         await ensureFirebaseProfile(services.db, cred.user);
-        onAuthChanged();
-        onClose();
       }
+      onAuthChanged();
+      onClose();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Firebase Auth failed");
+      setMessage(formatAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -89,7 +121,7 @@ export function AuthAndSetupModal({
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Flame className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-bold">Firebase Cloud &amp; AI Setup</h2>
+            <h2 className="text-base font-bold">Account &amp; Diagnostics</h2>
           </div>
           <button
             type="button"
@@ -100,7 +132,6 @@ export function AuthAndSetupModal({
           </button>
         </div>
 
-        {/* Status Pills */}
         <div className="mb-4 grid grid-cols-2 gap-2">
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
             <p className="flex items-center gap-1.5 text-xs font-bold">
@@ -125,10 +156,23 @@ export function AuthAndSetupModal({
                 firebaseConfigured ? "text-emerald-400" : "text-amber-300"
               }`}
             >
-              {firebaseConfigured ? "Connected ✓" : "Local Sandbox Mode"}
+              {firebaseConfigured ? "Connected ✓" : "Local Mode"}
             </p>
           </div>
         </div>
+
+        {/* Test Intense Alarm + Camera right inside Account diagnostics */}
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onTestAlarm();
+          }}
+          className="mb-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/15 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
+        >
+          <BellRing className="h-4 w-4 text-rose-400" />
+          Test Intense Siren + Live Camera Proof
+        </button>
 
         {firebaseConfigured ? (
           isSignedIn ? (
@@ -147,79 +191,106 @@ export function AuthAndSetupModal({
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="flex rounded-xl bg-zinc-900 p-1 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setMode("signup")}
-                  className={`flex-1 rounded-lg py-1.5 ${
-                    mode === "signup"
-                      ? "bg-amber-500 text-zinc-950"
-                      : "text-zinc-400"
-                  }`}
-                >
-                  Create Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode("signin")}
-                  className={`flex-1 rounded-lg py-1.5 ${
-                    mode === "signin"
-                      ? "bg-amber-500 text-zinc-950"
-                      : "text-zinc-400"
-                  }`}
-                >
-                  Sign In
-                </button>
-              </div>
+            <div className="space-y-3">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleGoogle()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-xs font-bold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+              >
+                <GoogleLogoIcon />
+                Continue with Google
+              </button>
 
-              {mode === "signup" && (
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <div className="flex rounded-xl bg-zinc-900 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setMode("signin")}
+                    className={`flex-1 rounded-lg py-1.5 ${
+                      mode === "signin"
+                        ? "bg-amber-500 text-zinc-950"
+                        : "text-zinc-400"
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("signup")}
+                    className={`flex-1 rounded-lg py-1.5 ${
+                      mode === "signup"
+                        ? "bg-amber-500 text-zinc-950"
+                        : "text-zinc-400"
+                    }`}
+                  >
+                    Create Account
+                  </button>
+                </div>
+
+                {mode === "signup" && (
+                  <input
+                    type="text"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Display Name (e.g. Soundarahari)"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs text-white"
+                  />
+                )}
+
                 <input
-                  type="text"
+                  type="email"
                   required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Display Name (e.g. Arun)"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email"
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs text-white"
                 />
-              )}
 
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs text-white"
-              />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password (min 6 chars)"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-xs text-white"
-              />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password (min 6 chars)"
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-2.5 pl-3 pr-9 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
 
-              {message && (
-                <p className="rounded-xl bg-zinc-900 px-3 py-2 text-xs text-amber-300">
-                  {message}
-                </p>
-              )}
+                {message && (
+                  <p className="rounded-xl bg-zinc-900 px-3 py-2 text-xs text-amber-300">
+                    {message}
+                  </p>
+                )}
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
-              >
-                {loading
-                  ? "Connecting..."
-                  : mode === "signup"
-                    ? "Create Firebase Account"
-                    : "Sign In"}
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {loading
+                    ? "Connecting..."
+                    : mode === "signup"
+                      ? "Create Firebase Account"
+                      : "Sign In"}
+                </button>
+              </form>
+            </div>
           )
         ) : (
           <div className="space-y-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 text-xs text-zinc-300">
@@ -227,35 +298,10 @@ export function AuthAndSetupModal({
               <KeyRound className="h-4 w-4 text-amber-400" />
               Enable Firebase Multi-User Sync &amp; Gemini Voice
             </p>
-            <ol className="list-inside list-decimal space-y-1.5 text-[11px] text-zinc-300">
-              <li>
-                In Firebase Console, enable <strong>Email/Password Auth</strong>,{" "}
-                <strong>Cloud Firestore</strong>, and <strong>Storage</strong>.
-              </li>
-              <li>
-                Paste the security rules from{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  firebase/firestore.rules
-                </code>{" "}
-                and{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  firebase/storage.rules
-                </code>
-                .
-              </li>
-              <li>
-                Copy{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  .env.example
-                </code>{" "}
-                to{" "}
-                <code className="rounded bg-zinc-800 px-1 py-0.5 text-amber-300">
-                  .env.local
-                </code>{" "}
-                with your Firebase Web App config &amp; Gemini API Key, then
-                restart the server.
-              </li>
-            </ol>
+            <p className="text-[11px] text-zinc-400">
+              Add your Firebase &amp; Gemini keys to <code>.env.local</code> and
+              restart the dev server.
+            </p>
           </div>
         )}
       </div>
