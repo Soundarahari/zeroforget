@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Bell,
+  BellRing,
   Camera,
   Check,
+  Flame,
   Loader2,
   Mic,
   Sparkles,
@@ -13,14 +14,12 @@ import {
   Vault,
   X,
 } from "lucide-react";
-import type {
-  CaptureBucket,
-  ContextTag,
-  NagLevel,
-  ParsedCapture,
-  RitualSlot,
-  UserProfile,
-  VaultCategory,
+import {
+  priorityToBehavior,
+  type CaptureBucket,
+  type ParsedCapture,
+  type PriorityLevel,
+  type UserProfile,
 } from "@/types/zeroforget";
 
 interface UniversalCaptureModalProps {
@@ -37,13 +36,6 @@ interface UniversalCaptureModalProps {
     }
   ) => Promise<void> | void;
 }
-
-const TANGLISH_SAMPLES = [
-  "Naalaiku morning 8 maniku Karthik helmet thiruppi kudukkanum, photo proof venum",
-  "En house spare key blue bag top zip la vechiruken",
-  "Daily night 10 maniku gas stove off check pannanum with photo",
-  "Ramesh ku 500rs lunch ku kuduthen",
-];
 
 function toLocalDatetimeInput(iso: string): string {
   const d = new Date(iso);
@@ -72,6 +64,17 @@ export function UniversalCaptureModal({
   );
 }
 
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === "undefined") return "audio/webm";
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ];
+  return candidates.find((c) => MediaRecorder.isTypeSupported(c)) || "";
+}
+
 function UniversalCaptureModalInner({
   friends,
   geminiConfigured,
@@ -80,6 +83,7 @@ function UniversalCaptureModalInner({
 }: Omit<UniversalCaptureModalProps, "open">) {
   const [inputText, setInputText] = useState("");
   const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [parsing, setParsing] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedCapture | null>(null);
@@ -94,9 +98,11 @@ function UniversalCaptureModalInner({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
       try {
         speechRecRef.current?.stop();
       } catch {
@@ -133,9 +139,11 @@ function UniversalCaptureModalInner({
         warning?: string;
       };
       setParsed(data.parsed);
+      if (data.parsed?.rawTranscript && !inputText) {
+        setInputText(data.parsed.rawTranscript);
+      }
       if (data.warning) setWarning(data.warning);
 
-      // Auto-select matching friend if mentioned
       if (data.parsed.personName) {
         const match = friends.find((f) =>
           f.display_name
@@ -157,48 +165,53 @@ function UniversalCaptureModalInner({
 
   async function startVoiceCapture() {
     setWarning(null);
-    // Start browser speech preview alongside MediaRecorder when available
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        continuous: boolean;
-        onresult: (e: {
-          results: ArrayLike<ArrayLike<{ transcript: string }>>;
-        }) => void;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        interimResults: boolean;
-        continuous: boolean;
-        onresult: (e: {
-          results: ArrayLike<ArrayLike<{ transcript: string }>>;
-        }) => void;
-        start: () => void;
-        stop: () => void;
-      };
-    };
+    setParsed(null);
+    setRecordSeconds(0);
 
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (SpeechRec) {
-      try {
-        const rec = new SpeechRec();
-        rec.lang = "en-IN";
-        rec.interimResults = true;
-        rec.continuous = true;
-        rec.onresult = (event) => {
-          let combined = "";
-          for (let i = 0; i < event.results.length; i += 1) {
-            combined += `${event.results[i][0].transcript} `;
-          }
-          setInputText(combined.trim());
+    // Only use noisy browser SpeechRecognition when Gemini audio transcription isn't available
+    if (!geminiConfigured) {
+      const win = window as unknown as {
+        SpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          continuous: boolean;
+          onresult: (e: {
+            results: ArrayLike<ArrayLike<{ transcript: string }>>;
+          }) => void;
+          start: () => void;
+          stop: () => void;
         };
-        rec.start();
-        speechRecRef.current = rec;
-      } catch {
-        // Continue with audio recorder
+        webkitSpeechRecognition?: new () => {
+          lang: string;
+          interimResults: boolean;
+          continuous: boolean;
+          onresult: (e: {
+            results: ArrayLike<ArrayLike<{ transcript: string }>>;
+          }) => void;
+          start: () => void;
+          stop: () => void;
+        };
+      };
+
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.lang = "en-IN";
+          rec.interimResults = true;
+          rec.continuous = true;
+          rec.onresult = (event) => {
+            let combined = "";
+            for (let i = 0; i < event.results.length; i += 1) {
+              combined += `${event.results[i][0].transcript} `;
+            }
+            setInputText(combined.trim());
+          };
+          rec.start();
+          speechRecRef.current = rec;
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -208,30 +221,44 @@ function UniversalCaptureModalInner({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      chunksRef.current = [];
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const chosenMime = pickSupportedAudioMime();
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
 
+      chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
 
-        // If Gemini is configured, send raw audio so Gemini hears Tanglish natively
-        if (geminiConfigured && blob.size > 0) {
+        const finalMime = (recorder.mimeType || chosenMime || "audio/webm")
+          .split(";")[0]
+          .trim();
+        const blob = new Blob(chunksRef.current, { type: finalMime });
+
+        if (geminiConfigured && blob.size > 400) {
           const reader = new FileReader();
           reader.onloadend = async () => {
             const result = reader.result as string;
             const base64 = result.split(",")[1];
+            // Send clean audio to Gemini without polluted speech-rec text
             await runParse({
               audioBase64: base64,
-              mimeType: blob.type || "audio/webm",
-              text: inputText,
+              mimeType: finalMime,
             });
           };
           reader.readAsDataURL(blob);
@@ -239,14 +266,17 @@ function UniversalCaptureModalInner({
           await runParse({ text: inputText });
         } else {
           setWarning(
-            "No speech text captured. Add GEMINI_API_KEY for direct Tanglish audio, or type below."
+            "Audio clip was too short or silent. Hold/speak clearly for 1–2 seconds and try again."
           );
         }
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setRecording(true);
+      timerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
     } catch {
       setWarning("Microphone permission denied. You can type Tanglish directly!");
     }
@@ -254,6 +284,10 @@ function UniversalCaptureModalInner({
 
   function stopVoiceCapture() {
     setRecording(false);
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     try {
       speechRecRef.current?.stop();
     } catch {
@@ -265,6 +299,17 @@ function UniversalCaptureModalInner({
     ) {
       mediaRecorderRef.current.stop();
     }
+  }
+
+  function handlePrioritySelect(priority: PriorityLevel) {
+    if (!parsed) return;
+    const behavior = priorityToBehavior(priority);
+    setParsed({
+      ...parsed,
+      priority,
+      nagLevel: behavior.nagLevel,
+      requirePhotoProof: behavior.requirePhotoProof,
+    });
   }
 
   function handleVaultPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -290,6 +335,8 @@ function UniversalCaptureModalInner({
     onClose();
   }
 
+  const behavior = parsed ? priorityToBehavior(parsed.priority) : null;
+
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4">
       <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-zinc-800 bg-zinc-950 p-5 text-white shadow-2xl sm:rounded-3xl">
@@ -299,9 +346,9 @@ function UniversalCaptureModalInner({
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold">Universal Brain Dump</h2>
+              <h2 className="text-base font-bold">Speak &amp; AI Handles It</h2>
               <p className="text-xs text-zinc-400">
-                Speak or type in Tanglish, Tamil, or English
+                Just speak in Tanglish or English — pick priority after
               </p>
             </div>
           </div>
@@ -314,13 +361,13 @@ function UniversalCaptureModalInner({
           </button>
         </div>
 
-        {/* Voice + Text Box */}
+        {/* Voice-first Capture */}
         <div className="space-y-3">
           <div className="flex gap-2">
             <button
               type="button"
               onClick={recording ? stopVoiceCapture : startVoiceCapture}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold transition ${
+              className={`flex flex-1 items-center justify-center gap-2 rounded-2xl py-4 text-sm font-extrabold transition ${
                 recording
                   ? "animate-pulse bg-rose-500 text-white"
                   : "bg-amber-500 text-zinc-950 hover:bg-amber-400"
@@ -329,12 +376,12 @@ function UniversalCaptureModalInner({
               {recording ? (
                 <>
                   <Square className="h-4 w-4 fill-current" />
-                  Stop &amp; Understand Tanglish
+                  Stop ({recordSeconds}s) &amp; Analyze
                 </>
               ) : (
                 <>
-                  <Mic className="h-4 w-4" />
-                  Speak in Tanglish / English
+                  <Mic className="h-5 w-5" />
+                  Tap to Speak (Tanglish / English)
                 </>
               )}
             </button>
@@ -370,60 +417,42 @@ function UniversalCaptureModalInner({
             </div>
           )}
 
-          <textarea
-            rows={2}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            placeholder='e.g. "Naalaiku 8 maniku Karthik helmet thiruppi kudukkanum, photo proof venum"'
-            className="w-full rounded-2xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
-          />
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-500">
-              Engine:{" "}
-              <strong className="text-zinc-300">
-                {geminiConfigured ? "Gemini 2.5 Flash" : "Offline Tanglish Parser"}
-              </strong>
-            </span>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && inputText.trim() && !parsing) {
+                  e.preventDefault();
+                  void runParse({ text: inputText });
+                }
+              }}
+              placeholder="Or type anything here (optional)..."
+              className="flex-1 rounded-2xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
+            />
             <button
               type="button"
               disabled={parsing || !inputText.trim()}
               onClick={() => runParse({ text: inputText })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-white disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-zinc-100 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-white disabled:opacity-40"
             >
               {parsing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-4 w-4" />
               )}
-              {parsing ? "Understanding..." : "Smart Parse"}
+              Parse
             </button>
           </div>
-
-          {/* One-tap Tanglish samples */}
-          {!parsed && (
-            <div className="pt-1">
-              <p className="mb-1.5 text-[11px] font-medium text-zinc-500">
-                Try a Tanglish example:
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {TANGLISH_SAMPLES.map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    onClick={() => {
-                      setInputText(sample);
-                      void runParse({ text: sample });
-                    }}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-left text-[11px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-300"
-                  >
-                    {sample}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
+
+        {parsing && (
+          <div className="mt-4 flex items-center justify-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 py-4 text-xs font-semibold text-amber-200">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Gemini AI is listening &amp; choosing priority...
+          </div>
+        )}
 
         {warning && (
           <p className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
@@ -431,17 +460,17 @@ function UniversalCaptureModalInner({
           </p>
         )}
 
-        {/* Editable Smart Preview Card */}
-        {parsed && (
-          <div className="mt-4 space-y-3 rounded-2xl border border-emerald-500/30 bg-zinc-900/90 p-4">
+        {/* Priority-Driven AI Result Card */}
+        {parsed && !parsing && (
+          <div className="mt-4 space-y-3.5 rounded-2xl border border-emerald-500/30 bg-zinc-900/90 p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                Parsed via {parsed.engine === "gemini" ? "Gemini AI" : "Offline Rules"}
+                Heard via {parsed.engine === "gemini" ? "Gemini Voice AI" : "Offline Rules"}
               </span>
               <div className="flex gap-1">
                 {(
                   [
-                    { id: "reminder", label: "Reminder", icon: Bell },
+                    { id: "reminder", label: "Reminder", icon: BellRing },
                     { id: "vault", label: "Vault", icon: Vault },
                     { id: "daily", label: "Daily", icon: Check },
                     { id: "friend_task", label: "Friend", icon: Users },
@@ -470,174 +499,105 @@ function UniversalCaptureModalInner({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">
-                Action / Note Title
-              </label>
-              <input
-                type="text"
-                value={parsed.title}
-                onChange={(e) => setParsed({ ...parsed, title: e.target.value })}
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-medium text-white focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-
-            {(parsed.bucket === "reminder" || parsed.bucket === "friend_task") && (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] text-zinc-400">
-                    Remind At
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={toLocalDatetimeInput(parsed.dueAtIso)}
-                    onChange={(e) => {
-                      const d = new Date(e.target.value);
-                      if (!Number.isNaN(d.getTime())) {
-                        setParsed({ ...parsed, dueAtIso: d.toISOString() });
-                      }
-                    }}
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-zinc-400">
-                    Place / Context
-                  </label>
-                  <select
-                    value={parsed.contextTag}
-                    onChange={(e) =>
-                      setParsed({
-                        ...parsed,
-                        contextTag: e.target.value as ContextTag,
-                      })
-                    }
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                  >
-                    {[
-                      "Anytime",
-                      "Leaving Home",
-                      "Outside / Store",
-                      "At Work",
-                      "Home",
-                    ].map((tag) => (
-                      <option key={tag} value={tag}>
-                        {tag}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+            {parsed.rawTranscript && (
+              <p className="rounded-xl bg-zinc-950/80 px-3 py-2 text-xs italic text-zinc-400">
+                Heard: &ldquo;{parsed.rawTranscript}&rdquo;
+              </p>
             )}
 
-            {parsed.bucket === "vault" && (
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">
-                  Vault Category
-                </label>
-                <select
-                  value={parsed.vaultCategory}
-                  onChange={(e) =>
-                    setParsed({
-                      ...parsed,
-                      vaultCategory: e.target.value as VaultCategory,
-                    })
-                  }
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                >
-                  <option value="object_location">Where I Kept It</option>
-                  <option value="parked">Parked Spot</option>
-                  <option value="iou">IOU / Money</option>
-                  <option value="idea">Fleeting Idea</option>
-                  <option value="note">Quick Note</option>
-                </select>
-              </div>
-            )}
+            <input
+              type="text"
+              value={parsed.title}
+              onChange={(e) => setParsed({ ...parsed, title: e.target.value })}
+              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white focus:border-amber-500 focus:outline-none"
+            />
 
-            {parsed.bucket === "daily" && (
-              <div>
-                <label className="mb-1 block text-[11px] text-zinc-400">
-                  Daily Ritual Slot
-                </label>
-                <select
-                  value={parsed.ritualSlot}
-                  onChange={(e) =>
-                    setParsed({
-                      ...parsed,
-                      ritualSlot: e.target.value as RitualSlot,
-                    })
-                  }
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                >
-                  <option value="morning">Morning Check</option>
-                  <option value="leaving_home">Leaving Home Gate</option>
-                  <option value="night">Before Bed Check</option>
-                </select>
-              </div>
-            )}
-
+            {/* Priority Selector -> Automatically sets Photo Proof + Alarm Behavior */}
             {(parsed.bucket === "reminder" ||
-              parsed.bucket === "daily" ||
-              parsed.bucket === "friend_task") && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2">
-                <label className="flex items-center gap-2 text-xs font-medium text-zinc-200">
-                  <input
-                    type="checkbox"
-                    checked={parsed.requirePhotoProof}
-                    onChange={(e) =>
-                      setParsed({
-                        ...parsed,
-                        requirePhotoProof: e.target.checked,
-                      })
-                    }
-                    className="h-4 w-4 accent-emerald-500"
-                  />
-                  Require Live Photo Proof to Complete
-                </label>
+              parsed.bucket === "friend_task" ||
+              parsed.bucket === "daily") && (
+              <div className="space-y-2 rounded-2xl border border-zinc-800 bg-zinc-950 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Choose Priority Level (auto-sets Alarm &amp; Photo Proof)
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: "low",
+                        label: "Low",
+                        sub: "Gentle ping",
+                        activeClass: "bg-sky-500 text-zinc-950",
+                      },
+                      {
+                        id: "medium",
+                        label: "Medium",
+                        sub: "Voice Alarm",
+                        activeClass: "bg-amber-500 text-zinc-950",
+                      },
+                      {
+                        id: "high",
+                        label: "High",
+                        sub: "Alarm + Proof",
+                        activeClass: "bg-rose-500 text-white",
+                      },
+                    ] as const
+                  ).map((p) => {
+                    const active = parsed.priority === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handlePrioritySelect(p.id)}
+                        className={`rounded-xl px-2 py-2.5 text-center transition ${
+                          active
+                            ? p.activeClass
+                            : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                        }`}
+                      >
+                        <div className="flex items-center justify-center gap-1 text-xs font-extrabold">
+                          {p.id === "high" && <Flame className="h-3.5 w-3.5" />}
+                          {p.label}
+                        </div>
+                        <div className="mt-0.5 text-[10px] opacity-85">
+                          {p.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                {parsed.bucket === "reminder" && (
-                  <select
-                    value={parsed.nagLevel}
-                    onChange={(e) =>
-                      setParsed({
-                        ...parsed,
-                        nagLevel: e.target.value as NagLevel,
-                      })
-                    }
-                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
-                  >
-                    <option value="normal">Normal Ping</option>
-                    <option value="persistent">Persistent Nag</option>
-                    <option value="critical">Critical + Voice Alarm</option>
-                  </select>
+                {behavior && (
+                  <p className="text-[11px] text-emerald-300">
+                    Auto-selected: <strong>{behavior.alarmMode}</strong>
+                  </p>
                 )}
               </div>
             )}
 
-            {parsed.bucket === "reminder" && friends.length > 0 && (
+            {(parsed.bucket === "reminder" || parsed.bucket === "friend_task") && (
               <div>
                 <label className="mb-1 block text-[11px] text-zinc-400">
-                  Social Escalation Buddy (alerts friend if ignored)
+                  Remind At
                 </label>
-                <select
-                  value={escalationBuddyId}
-                  onChange={(e) => setEscalationBuddyId(e.target.value)}
+                <input
+                  type="datetime-local"
+                  value={toLocalDatetimeInput(parsed.dueAtIso)}
+                  onChange={(e) => {
+                    const d = new Date(e.target.value);
+                    if (!Number.isNaN(d.getTime())) {
+                      setParsed({ ...parsed, dueAtIso: d.toISOString() });
+                    }
+                  }}
                   className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                >
-                  <option value="">No escalation buddy</option>
-                  {friends.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.display_name} ({f.friend_code})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             )}
 
             {parsed.bucket === "friend_task" && friends.length > 0 && (
               <div>
                 <label className="mb-1 block text-[11px] text-zinc-400">
-                  Assign Reminder To Friend
+                  Assign To Friend
                 </label>
                 <select
                   value={assigneeId}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Camera, Check, RefreshCw, ShieldCheck, Smartphone, X } from "lucide-react";
 
 interface CameraProofModalProps {
   open: boolean;
@@ -27,6 +27,21 @@ export function CameraProofModal({
   );
 }
 
+function stampCanvas(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D
+) {
+  const nowText = new Date().toLocaleString();
+  ctx.fillStyle = "rgba(9, 9, 11, 0.75)";
+  ctx.fillRect(0, canvas.height - 50, canvas.width, 50);
+  ctx.fillStyle = "#fbbf24";
+  ctx.font = "bold 15px sans-serif";
+  ctx.fillText("ZEROFORGET • LIVE PROOF", 14, canvas.height - 28);
+  ctx.fillStyle = "#e4e4e7";
+  ctx.font = "12px monospace";
+  ctx.fillText(nowText, 14, canvas.height - 10);
+}
+
 function CameraProofModalInner({
   taskTitle,
   onClose,
@@ -37,6 +52,7 @@ function CameraProofModalInner({
   const [facingMode, setFacingMode] = useState<"environment" | "user">(
     "environment"
   );
+  const [videoReady, setVideoReady] = useState(false);
   const [capturedUrl, setCapturedUrl] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -44,18 +60,36 @@ function CameraProofModalInner({
   useEffect(() => {
     let cancelled = false;
 
+    async function acquireStream(): Promise<MediaStream> {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback to any available camera without facingMode constraints
+        return await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+    }
+
     async function startCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
         if (!cancelled) {
-          setCameraError("Camera API unavailable in this browser.");
+          setCameraError(
+            "In-browser camera stream unavailable. Use Native Camera Capture below."
+          );
         }
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode },
-          audio: false,
-        });
+        const stream = await acquireStream();
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -63,11 +97,12 @@ function CameraProofModalInner({
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => undefined);
         }
       } catch {
         if (!cancelled) {
           setCameraError(
-            "Could not access live camera (permission denied or no webcam found)."
+            "Live preview blocked or no camera detected. Use Phone/System Camera below."
           );
         }
       }
@@ -84,24 +119,9 @@ function CameraProofModalInner({
     };
   }, [facingMode]);
 
-  function stampCanvas(
-    canvas: HTMLCanvasElement,
-    ctx: CanvasRenderingContext2D
-  ) {
-    const nowText = new Date().toLocaleString();
-    ctx.fillStyle = "rgba(9, 9, 11, 0.72)";
-    ctx.fillRect(0, canvas.height - 54, canvas.width, 54);
-    ctx.fillStyle = "#fbbf24";
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText("ZEROFORGET • LIVE PROOF", 16, canvas.height - 30);
-    ctx.fillStyle = "#e4e4e7";
-    ctx.font = "13px monospace";
-    ctx.fillText(nowText, 16, canvas.height - 10);
-  }
-
   function captureLiveFrame() {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
 
     const canvas = document.createElement("canvas");
     const maxW = 540;
@@ -117,28 +137,27 @@ function CameraProofModalInner({
     setCapturedUrl(canvas.toDataURL("image/jpeg", 0.68));
   }
 
-  function captureSimulatedTestProof() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 720;
-    canvas.height = 540;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  function handleNativeCameraFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-    const grad = ctx.createLinearGradient(0, 0, 720, 540);
-    grad.addColorStop(0, "#18181b");
-    grad.addColorStop(1, "#27272a");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 720, 540);
-
-    ctx.fillStyle = "#10b981";
-    ctx.font = "bold 28px sans-serif";
-    ctx.fillText("LIVE CHECK VERIFIED (NO WEBCAM)", 40, 220);
-    ctx.fillStyle = "#f4f4f5";
-    ctx.font = "20px sans-serif";
-    ctx.fillText(taskTitle.slice(0, 48), 40, 270);
-
-    stampCanvas(canvas, ctx);
-    setCapturedUrl(canvas.toDataURL("image/jpeg", 0.85));
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const maxW = 540;
+      const scale = Math.min(1, maxW / img.width);
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        stampCanvas(canvas, ctx);
+        setCapturedUrl(canvas.toDataURL("image/jpeg", 0.68));
+      }
+      URL.revokeObjectURL(objectUrl);
+    };
+    img.src = objectUrl;
   }
 
   async function handleConfirm() {
@@ -186,14 +205,18 @@ function CameraProofModalInner({
           ) : cameraError ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
               <Camera className="h-10 w-10 text-amber-400" />
-              <p className="text-sm text-zinc-300">{cameraError}</p>
-              <button
-                type="button"
-                onClick={captureSimulatedTestProof}
-                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-              >
-                Use Timestamped Test Snap (Desktop Preview)
-              </button>
+              <p className="text-xs text-zinc-300">{cameraError}</p>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400">
+                <Smartphone className="h-4 w-4" />
+                Open Device Camera
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleNativeCameraFile}
+                />
+              </label>
             </div>
           ) : (
             <video
@@ -201,42 +224,57 @@ function CameraProofModalInner({
               autoPlay
               playsInline
               muted
+              onLoadedMetadata={() => setVideoReady(true)}
               className="h-full w-full object-cover"
             />
           )}
 
           <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/65 px-3 py-1 text-[11px] font-medium text-emerald-300">
-            Live camera only • No gallery uploads
+            Live proof • Timestamped
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 p-4">
+        <div className="space-y-2.5 p-4">
           {!capturedUrl ? (
             <>
-              <button
-                type="button"
-                onClick={() =>
-                  setFacingMode((m) =>
-                    m === "environment" ? "user" : "environment"
-                  )
-                }
-                className="flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3.5 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Flip
-              </button>
-              <button
-                type="button"
-                onClick={captureLiveFrame}
-                disabled={Boolean(cameraError)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-              >
-                <Camera className="h-4 w-4" />
-                Snap Live Proof
-              </button>
+              <div className="flex items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideoReady(false);
+                    setFacingMode((m) =>
+                      m === "environment" ? "user" : "environment"
+                    );
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3.5 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Flip
+                </button>
+                <button
+                  type="button"
+                  onClick={captureLiveFrame}
+                  disabled={!videoReady || Boolean(cameraError)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                >
+                  <Camera className="h-4 w-4" />
+                  {videoReady ? "Snap Live Proof" : "Starting Camera..."}
+                </button>
+              </div>
+              <label className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 py-2 text-[11px] font-medium text-zinc-300 hover:border-zinc-700">
+                <Smartphone className="h-3.5 w-3.5 text-sky-400" />
+                Or use Native Phone Camera
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleNativeCameraFile}
+                />
+              </label>
             </>
           ) : (
-            <>
+            <div className="flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setCapturedUrl(null)}
@@ -253,7 +291,7 @@ function CameraProofModalInner({
                 <Check className="h-4 w-4" />
                 {saving ? "Saving Proof..." : "Verify & Mark Completed"}
               </button>
-            </>
+            </div>
           )}
         </div>
       </div>

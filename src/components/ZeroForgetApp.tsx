@@ -34,7 +34,6 @@ import type {
   VaultItem,
 } from "@/types/zeroforget";
 import {
-  createSandboxState,
   EMPTY_ZEROFORGET_STATE,
   todayDateString,
   uploadProofImage,
@@ -57,10 +56,12 @@ import { UniversalCaptureModal } from "@/components/UniversalCaptureModal";
 import { CameraProofModal } from "@/components/CameraProofModal";
 import { AlarmTakeoverModal } from "@/components/AlarmTakeoverModal";
 import { AuthAndSetupModal } from "@/components/AuthAndSetupModal";
+import { LoginScreen } from "@/components/LoginScreen";
+import { AiAssistantPanel } from "@/components/AiAssistantPanel";
 
 type ActiveTab = "reminders" | "vault" | "circle";
 
-const SANDBOX_STORAGE_KEY = "zeroforget_sandbox_v1";
+const LOCAL_STORAGE_KEY = "zeroforget_local_v2";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -104,16 +105,16 @@ export function ZeroForgetApp() {
   const authEmail = authUser?.email ?? null;
   const isCloudActive = Boolean(firebaseConfigured && authUserId);
 
-  const loadSandbox = useCallback(() => {
+  const loadLocalEmptyOrSaved = useCallback(() => {
     try {
-      const raw = localStorage.getItem(SANDBOX_STORAGE_KEY);
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
       if (raw) {
         setState(JSON.parse(raw) as ZeroForgetState);
       } else {
-        setState(createSandboxState());
+        setState(EMPTY_ZEROFORGET_STATE);
       }
     } catch {
-      setState(createSandboxState());
+      setState(EMPTY_ZEROFORGET_STATE);
     }
   }, []);
 
@@ -141,16 +142,15 @@ export function ZeroForgetApp() {
         await reloadCloudState(services.auth.currentUser);
       } else {
         setAuthUser(null);
-        loadSandbox();
+        loadLocalEmptyOrSaved();
       }
     } catch {
-      loadSandbox();
+      loadLocalEmptyOrSaved();
     } finally {
       setHydrated(true);
     }
-  }, [loadSandbox, reloadCloudState]);
+  }, [loadLocalEmptyOrSaved, reloadCloudState]);
 
-  // Initial load, Firebase Auth listener, PWA Service Worker & Install prompt
   useEffect(() => {
     let unsubAuth: (() => void) | undefined;
 
@@ -164,8 +164,9 @@ export function ZeroForgetApp() {
           if (user) {
             await reloadCloudState(user);
           } else {
-            loadSandbox();
+            setState(EMPTY_ZEROFORGET_STATE);
           }
+          setHydrated(true);
         });
       }
     }, 0);
@@ -185,19 +186,17 @@ export function ZeroForgetApp() {
       unsubAuth?.();
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
     };
-  }, [refreshConfigAndSession, reloadCloudState, loadSandbox]);
+  }, [refreshConfigAndSession, reloadCloudState]);
 
-  // Persist Sandbox state to localStorage
   useEffect(() => {
-    if (!hydrated || isCloudActive) return;
+    if (!hydrated || isCloudActive || firebaseConfigured) return;
     try {
-      localStorage.setItem(SANDBOX_STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
     } catch {
       // ignore quota
     }
-  }, [state, hydrated, isCloudActive]);
+  }, [state, hydrated, isCloudActive, firebaseConfigured]);
 
-  // Firestore Realtime listeners for Reminders and Nudges
   useEffect(() => {
     if (!isCloudActive || !authUserId) return;
     const services = getFirebaseServices();
@@ -300,7 +299,7 @@ export function ZeroForgetApp() {
     [state.friends, state.profile.display_name, isCloudActive, authUserId, showToast]
   );
 
-  // Due-reminder badge updater + Talkback Alarm & Auto-Escalation watcher
+  // Priority-based Alarm & Auto-Escalation watcher
   useEffect(() => {
     const checkDue = () => {
       const nowMs = Date.now();
@@ -312,7 +311,14 @@ export function ZeroForgetApp() {
       updateAppBadgeCount(dueNow.length);
 
       for (const rem of dueNow) {
+        const key = `${rem.id}:${rem.due_at}`;
+        const isHigh = rem.priority === "high" || rem.nag_level === "critical";
+        const isMedium =
+          rem.priority === "medium" || rem.nag_level === "persistent";
+
+        // Auto-escalate high priority tasks overdue > 10 mins
         if (
+          isHigh &&
           rem.escalation_buddy_id &&
           !rem.escalated_at &&
           nowMs - Date.parse(rem.due_at) > 10 * 60 * 1000
@@ -320,15 +326,21 @@ export function ZeroForgetApp() {
           void handleEscalateReminder(rem);
         }
 
-        if (
-          rem.nag_level === "critical" &&
-          !firedAlarmIdsRef.current.has(`${rem.id}:${rem.due_at}`) &&
-          !alarmReminder
-        ) {
-          firedAlarmIdsRef.current.add(`${rem.id}:${rem.due_at}`);
-          setAlarmReminder(rem);
-          void triggerBrowserNotification("ZeroForget Critical Alert", rem.title);
-          break;
+        if (!firedAlarmIdsRef.current.has(key)) {
+          firedAlarmIdsRef.current.add(key);
+
+          if ((isHigh || isMedium) && !alarmReminder) {
+            setAlarmReminder(rem);
+            void triggerBrowserNotification(
+              isHigh ? "ZeroForget HIGH Priority Alarm" : "ZeroForget Alarm",
+              rem.title
+            );
+            break;
+          } else {
+            // Low priority: gentle notification without full-screen takeover
+            showToast(`Reminder: ${rem.title}`);
+            void triggerBrowserNotification("ZeroForget Reminder", rem.title);
+          }
         }
       }
     };
@@ -336,7 +348,13 @@ export function ZeroForgetApp() {
     checkDue();
     const timer = setInterval(checkDue, 15000);
     return () => clearInterval(timer);
-  }, [state.reminders, state.profile.id, alarmReminder, handleEscalateReminder]);
+  }, [
+    state.reminders,
+    state.profile.id,
+    alarmReminder,
+    handleEscalateReminder,
+    showToast,
+  ]);
 
   const pendingCount = useMemo(
     () =>
@@ -346,7 +364,6 @@ export function ZeroForgetApp() {
     [state.reminders, state.profile.id]
   );
 
-  // Actions
   async function handleSaveParsed(
     parsed: ParsedCapture,
     options: {
@@ -454,6 +471,7 @@ export function ZeroForgetApp() {
         due_at: parsed.dueAtIso,
         status: "pending",
         snooze_count: 0,
+        priority: parsed.priority,
         nag_level: parsed.nagLevel,
         require_photo_proof: parsed.requirePhotoProof,
         created_at: nowIso,
@@ -470,6 +488,7 @@ export function ZeroForgetApp() {
         due_at: parsed.dueAtIso,
         status: "pending",
         snooze_count: 0,
+        priority: parsed.priority,
         nag_level: parsed.nagLevel,
         require_photo_proof: parsed.requirePhotoProof,
         created_at: nowIso,
@@ -480,7 +499,7 @@ export function ZeroForgetApp() {
       }));
     }
     setActiveTab("reminders");
-    showToast("Reminder locked in!");
+    showToast(`${parsed.priority.toUpperCase()} priority reminder saved!`);
   }
 
   async function handleSnoozeReminder(rem: ReminderItem, minutes: number) {
@@ -565,22 +584,6 @@ export function ZeroForgetApp() {
               }
             : r
         ),
-        nudges: rem.escalation_buddy_id
-          ? [
-              {
-                id: `nudge-${Date.now()}`,
-                sender_id: prev.profile.id,
-                recipient_id: rem.escalation_buddy_id,
-                reminder_id: rem.id,
-                message: `Verified "${rem.title}"${
-                  proofUrl ? " with Live Photo Proof ✓" : "!"
-                }`,
-                kind: "proof_verified",
-                created_at: nowIso,
-              },
-              ...prev.nudges,
-            ]
-          : prev.nudges,
       }));
     }
 
@@ -742,26 +745,7 @@ export function ZeroForgetApp() {
       await reloadCloudState(authUser);
       return null;
     }
-
-    if (code === state.profile.friend_code) {
-      return "That is your own Friend Code!";
-    }
-    if (state.friends.some((f) => f.friend_code === code)) {
-      return "Already in your Circle!";
-    }
-    const newFriend: UserProfile = {
-      id: `sandbox-${code}`,
-      display_name: `Friend ${code.slice(-4)}`,
-      friend_code: code,
-      reliability_score: 92,
-      streak_days: 4,
-      avatar_color: "#a78bfa",
-    };
-    setState((prev) => ({
-      ...prev,
-      friends: [...prev.friends, newFriend],
-    }));
-    return null;
+    return "Sign in to Firebase to link friends across devices.";
   }
 
   async function handleSendNudge(friend: UserProfile, message: string) {
@@ -778,21 +762,6 @@ export function ZeroForgetApp() {
           created_at: nowIso,
         });
       }
-    } else {
-      setState((prev) => ({
-        ...prev,
-        nudges: [
-          {
-            id: `nudge-${Date.now()}`,
-            sender_id: prev.profile.id,
-            recipient_id: friend.id,
-            message,
-            kind: "nudge",
-            created_at: nowIso,
-          },
-          ...prev.nudges,
-        ],
-      }));
     }
     showToast(`Nudged ${friend.display_name}!`);
   }
@@ -817,7 +786,8 @@ export function ZeroForgetApp() {
           due_at: dueAt,
           status: "pending",
           snooze_count: 0,
-          nag_level: "persistent",
+          priority: requireProof ? "high" : "medium",
+          nag_level: requireProof ? "critical" : "persistent",
           require_photo_proof: requireProof,
           created_at: nowIso,
         });
@@ -830,27 +800,6 @@ export function ZeroForgetApp() {
           created_at: nowIso,
         });
       }
-    } else {
-      setState((prev) => ({
-        ...prev,
-        reminders: [
-          {
-            id: `rem-${Date.now()}`,
-            owner_id: prev.profile.id,
-            assignee_id: friend.id,
-            escalation_buddy_id: prev.profile.id,
-            title: `${friend.display_name}: ${title}`,
-            context_tag: "Anytime",
-            due_at: dueAt,
-            status: "pending",
-            snooze_count: 0,
-            nag_level: "persistent",
-            require_photo_proof: requireProof,
-            created_at: nowIso,
-          },
-          ...prev.reminders,
-        ],
-      }));
     }
     showToast(`Assigned to ${friend.display_name}`);
   }
@@ -872,11 +821,16 @@ export function ZeroForgetApp() {
       showToast("PWA Alerts enabled!");
       void triggerBrowserNotification(
         "ZeroForget Active",
-        "You’ll receive persistent alerts & friend nudges."
+        "You’ll receive priority alarms & friend nudges."
       );
     } else {
       showToast("Notification permission denied.");
     }
+  }
+
+  // Require Login immediately when Firebase is configured and user is signed out
+  if (hydrated && firebaseConfigured && !authUser) {
+    return <LoginScreen onSuccess={() => void refreshConfigAndSession()} />;
   }
 
   return (
@@ -893,8 +847,8 @@ export function ZeroForgetApp() {
                 ZeroForget
               </h1>
               <p className="text-[11px] text-zinc-400">
-                Reliability {state.profile.reliability_score}% •{" "}
-                {isCloudActive ? "Firebase Synced" : "Sandbox Mode"}
+                {state.profile.display_name} •{" "}
+                {isCloudActive ? "Cloud Synced" : "Local Mode"}
               </p>
             </div>
           </div>
@@ -928,7 +882,7 @@ export function ZeroForgetApp() {
                   isCloudActive ? "text-emerald-400" : "text-amber-400"
                 }`}
               />
-              {isCloudActive ? "Account" : "Setup"}
+              Account
             </button>
           </div>
         </div>
@@ -947,6 +901,8 @@ export function ZeroForgetApp() {
           </div>
         ) : (
           <>
+            <AiAssistantPanel state={state} />
+
             {activeTab === "reminders" && (
               <RemindersTab
                 currentUserId={state.profile.id}
@@ -986,7 +942,6 @@ export function ZeroForgetApp() {
         )}
       </main>
 
-      {/* Toast Feedback */}
       {toast && (
         <div className="fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-white shadow-xl">
           {toast}
@@ -1058,7 +1013,6 @@ export function ZeroForgetApp() {
         </div>
       </div>
 
-      {/* Modals */}
       <UniversalCaptureModal
         open={captureOpen}
         friends={state.friends}

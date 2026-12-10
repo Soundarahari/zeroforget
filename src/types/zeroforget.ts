@@ -5,6 +5,7 @@ export type ContextTag =
   | "Home"
   | "Anytime";
 
+export type PriorityLevel = "low" | "medium" | "high";
 export type NagLevel = "normal" | "persistent" | "critical";
 export type ReminderStatus = "pending" | "snoozed" | "completed";
 export type VaultCategory =
@@ -15,6 +16,32 @@ export type VaultCategory =
   | "note";
 export type RitualSlot = "morning" | "leaving_home" | "night";
 export type CaptureBucket = "reminder" | "vault" | "daily" | "friend_task";
+
+export function priorityToBehavior(priority: PriorityLevel): {
+  nagLevel: NagLevel;
+  requirePhotoProof: boolean;
+  alarmMode: string;
+} {
+  if (priority === "high") {
+    return {
+      nagLevel: "critical",
+      requirePhotoProof: true,
+      alarmMode: "Talkback Alarm + Live Photo Proof + Buddy Escalation",
+    };
+  }
+  if (priority === "medium") {
+    return {
+      nagLevel: "persistent",
+      requirePhotoProof: false,
+      alarmMode: "Talkback Alarm + Persistent Reminder",
+    };
+  }
+  return {
+    nagLevel: "normal",
+    requirePhotoProof: false,
+    alarmMode: "Gentle Reminder Notification",
+  };
+}
 
 export interface UserProfile {
   id: string;
@@ -37,6 +64,7 @@ export interface ReminderItem {
   due_at: string;
   status: ReminderStatus;
   snooze_count: number;
+  priority?: PriorityLevel;
   nag_level: NagLevel;
   require_photo_proof: boolean;
   proof_photo_url?: string | null;
@@ -89,6 +117,7 @@ export interface ParsedCapture {
   rawTranscript: string;
   dueAtIso: string;
   contextTag: ContextTag;
+  priority: PriorityLevel;
   requirePhotoProof: boolean;
   nagLevel: NagLevel;
   vaultCategory: VaultCategory;
@@ -96,5 +125,14 @@ export interface ParsedCapture {
   personName?: string;
   amountInr?: number;
   notes?: string;
+  engine: "gemini" | "offline";
+}
+
+export interface AppAnalysisResult {
+  summary: string;
+  urgentFocus: string[];
+  forgottenRisks: string[];
+  quickAnswer?: string;
+  suggestedAction?: string;
   engine: "gemini" | "offline";
 }

@@ -1,14 +1,14 @@
-import type {
-  CaptureBucket,
-  ContextTag,
-  NagLevel,
-  ParsedCapture,
-  RitualSlot,
-  VaultCategory,
+import {
+  priorityToBehavior,
+  type CaptureBucket,
+  type ContextTag,
+  type ParsedCapture,
+  type PriorityLevel,
+  type RitualSlot,
+  type VaultCategory,
 } from "@/types/zeroforget";
 
 function parseHourFromText(lower: string): number | null {
-  // Matches "8 maniku", "8:30 pm", "8 am", "19:00"
   const manikuMatch = lower.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:maniku|mani)/);
   if (manikuMatch) {
     let h = parseInt(manikuMatch[1], 10);
@@ -42,12 +42,10 @@ export function parseCaptureOffline(
   now = new Date(),
   friendNames: string[] = []
 ): ParsedCapture {
-  const cleaned = rawText.trim() || "Quick voice reminder";
+  const cleaned = rawText.trim() || "Quick reminder";
   const lower = cleaned.toLowerCase();
 
-  // 1. Detect time offset or target date
-  const due = new Date(now.getTime() + 30 * 60 * 1000); // default +30 mins
-
+  const due = new Date(now.getTime() + 30 * 60 * 1000);
   const minMatch = lower.match(/(?:in\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes|nimisham)/);
   const hrMatch = lower.match(/(?:in\s+)?(\d{1,2})\s*(?:hr|hrs|hour|hours|mani\s*neram)/);
 
@@ -83,16 +81,13 @@ export function parseCaptureOffline(
     }
   }
 
-  // 2. Detect friend mention
   const matchedFriend = friendNames.find((name) =>
     lower.includes(name.toLowerCase())
   );
 
-  // 3. Detect money / IOU
   const amountMatch = lower.match(/(?:rs\.?|₹|inr)?\s*(\d{2,6})\s*(?:rs|rupees|₹)?/);
   const amountInr = amountMatch ? parseInt(amountMatch[1], 10) : undefined;
 
-  // 4. Detect bucket & category
   let bucket: CaptureBucket = "reminder";
   let vaultCategory: VaultCategory = "note";
   let ritualSlot: RitualSlot = "leaving_home";
@@ -152,7 +147,6 @@ export function parseCaptureOffline(
     vaultCategory = "idea";
   }
 
-  // 5. Context tag
   let contextTag: ContextTag = "Anytime";
   if (lower.includes("leaving") || lower.includes("kelambum") || lower.includes("door") || lower.includes("gate")) {
     contextTag = "Leaving Home";
@@ -164,8 +158,7 @@ export function parseCaptureOffline(
     contextTag = "Home";
   }
 
-  // 6. Photo proof requirement
-  const requirePhotoProof =
+  const explicitProof =
     lower.includes("proof") ||
     lower.includes("photo") ||
     lower.includes("pic") ||
@@ -179,20 +172,26 @@ export function parseCaptureOffline(
     lower.includes("thiruppi") ||
     lower.includes("helmet");
 
-  // 7. Nag level
-  let nagLevel: NagLevel = "normal";
+  let priority: PriorityLevel = "low";
   if (
     lower.includes("urgent") ||
+    lower.includes("high") ||
     lower.includes("must") ||
+    lower.includes("important") ||
     lower.includes("critical") ||
-    lower.includes("stove") ||
-    lower.includes("lock") ||
-    lower.includes("medicine")
+    explicitProof
   ) {
-    nagLevel = "critical";
-  } else if (requirePhotoProof || matchedFriend) {
-    nagLevel = "persistent";
+    priority = "high";
+  } else if (
+    matchedFriend ||
+    lower.includes("medium") ||
+    lower.includes("pay") ||
+    lower.includes("call")
+  ) {
+    priority = "medium";
   }
+
+  const behavior = priorityToBehavior(priority);
 
   return {
     bucket,
@@ -200,8 +199,9 @@ export function parseCaptureOffline(
     rawTranscript: cleaned,
     dueAtIso: due.toISOString(),
     contextTag,
-    requirePhotoProof,
-    nagLevel,
+    priority,
+    requirePhotoProof: behavior.requirePhotoProof || explicitProof,
+    nagLevel: behavior.nagLevel,
     vaultCategory,
     ritualSlot,
     personName: matchedFriend,
