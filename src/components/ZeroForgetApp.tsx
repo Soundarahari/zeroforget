@@ -51,8 +51,13 @@ import {
 } from "@/lib/firebase/data";
 import {
   triggerBrowserNotification,
+  unlockAudioEngine,
   updateAppBadgeCount,
 } from "@/lib/audio-alarm";
+import {
+  sendWebPushToUser,
+  subscribeAndSaveWebPush,
+} from "@/lib/push-client";
 import { RemindersTab } from "@/components/RemindersTab";
 import { VaultTab } from "@/components/VaultTab";
 import { CircleDailyTab } from "@/components/CircleDailyTab";
@@ -158,6 +163,10 @@ export function ZeroForgetApp() {
   useEffect(() => {
     let unsubAuth: (() => void) | undefined;
 
+    const unlock = () => unlockAudioEngine();
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+
     const timer = setTimeout(async () => {
       await refreshConfigAndSession();
 
@@ -167,6 +176,12 @@ export function ZeroForgetApp() {
           setAuthUser(user);
           if (user) {
             await reloadCloudState(user);
+            if (
+              typeof Notification !== "undefined" &&
+              Notification.permission === "granted"
+            ) {
+              void subscribeAndSaveWebPush(user.uid, services.db);
+            }
           } else {
             setState(EMPTY_ZEROFORGET_STATE);
           }
@@ -188,6 +203,8 @@ export function ZeroForgetApp() {
     return () => {
       clearTimeout(timer);
       unsubAuth?.();
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
     };
   }, [refreshConfigAndSession, reloadCloudState]);
@@ -276,6 +293,11 @@ export function ZeroForgetApp() {
             kind: "escalation",
             created_at: nowIso,
           });
+          void sendWebPushToUser(buddy.id, services.db, {
+            title: "ZeroForget Buddy Escalation!",
+            message: msg,
+            reminderId: reminder.id,
+          });
         }
       } else {
         setState((prev) => ({
@@ -303,14 +325,27 @@ export function ZeroForgetApp() {
     [state.friends, state.profile.display_name, isCloudActive, authUserId, showToast]
   );
 
-  // Priority-based Alarm & Auto-Escalation watcher
+  // Priority-based Alarm & Auto-Escalation watcher (runs every 2s + on focus/visibility + ?alarm=id)
   useEffect(() => {
     const checkDue = () => {
       const nowMs = Date.now();
       const myPending = state.reminders.filter(
         (r) => r.status !== "completed" && r.assignee_id === state.profile.id
       );
-      const dueNow = myPending.filter((r) => Date.parse(r.due_at) <= nowMs);
+
+      // Deep-link support from Push Notification or Calendar .ics (?alarm=<id>)
+      const params = new URLSearchParams(window.location.search);
+      const deepAlarmId = params.get("alarm");
+      if (deepAlarmId && !alarmReminder) {
+        const target = myPending.find((r) => r.id === deepAlarmId);
+        if (target) {
+          setAlarmReminder(target);
+          window.history.replaceState({}, "", "/");
+          return;
+        }
+      }
+
+      const dueNow = myPending.filter((r) => Date.parse(r.due_at) <= nowMs + 5000);
 
       updateAppBadgeCount(dueNow.length);
 
@@ -331,27 +366,39 @@ export function ZeroForgetApp() {
         }
 
         if (!firedAlarmIdsRef.current.has(key)) {
-          firedAlarmIdsRef.current.add(key);
-
           if ((isHigh || isMedium) && !alarmReminder) {
+            firedAlarmIdsRef.current.add(key);
             setAlarmReminder(rem);
             void triggerBrowserNotification(
-              isHigh ? "ZeroForget HIGH Priority Alarm" : "ZeroForget Alarm",
-              rem.title
+              isHigh ? "ZEROFORGET CRITICAL ALARM!" : "ZeroForget Alarm!",
+              rem.title,
+              rem.id
             );
             break;
-          } else {
-            // Low priority: gentle notification without full-screen takeover
+          } else if (!isHigh && !isMedium) {
+            firedAlarmIdsRef.current.add(key);
             showToast(`Reminder: ${rem.title}`);
-            void triggerBrowserNotification("ZeroForget Reminder", rem.title);
+            void triggerBrowserNotification(
+              "ZeroForget Reminder",
+              rem.title,
+              rem.id
+            );
           }
         }
       }
     };
 
     checkDue();
-    const timer = setInterval(checkDue, 15000);
-    return () => clearInterval(timer);
+    const timer = setInterval(checkDue, 2000);
+    const onWake = () => checkDue();
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
   }, [
     state.reminders,
     state.profile.id,
@@ -509,6 +556,11 @@ export function ZeroForgetApp() {
   }
 
   async function handleSnoozeReminder(rem: ReminderItem, minutes: number) {
+    if (rem.id === "test-intense-alarm") {
+      setAlarmReminder(null);
+      showToast(`Test alarm snoozed +${minutes}m ✓`);
+      return;
+    }
     const nextDue = new Date(Date.now() + minutes * 60 * 1000).toISOString();
     const nextCount = rem.snooze_count + 1;
     setAlarmReminder(null);
@@ -544,6 +596,11 @@ export function ZeroForgetApp() {
     rem: ReminderItem,
     proofDataUrl?: string
   ) {
+    if (rem.id === "test-intense-alarm") {
+      setAlarmReminder(null);
+      showToast("Test alarm + live camera proof verified ✓");
+      return;
+    }
     const services = getFirebaseServices();
     const proofUrl =
       proofDataUrl && isCloudActive && services && authUserId
@@ -835,6 +892,10 @@ export function ZeroForgetApp() {
           kind: "nudge",
           created_at: nowIso,
         });
+        void sendWebPushToUser(friend.id, services.db, {
+          title: `Nudge from ${state.profile.display_name}!`,
+          message,
+        });
       }
     }
     showToast(`Nudged ${friend.display_name}!`);
@@ -886,20 +947,44 @@ export function ZeroForgetApp() {
   }
 
   async function handleEnableNotifications() {
+    unlockAudioEngine();
     if (!("Notification" in window)) {
       showToast("Notifications unsupported in this browser.");
       return;
     }
     const perm = await Notification.requestPermission();
     if (perm === "granted") {
-      showToast("PWA Alerts enabled!");
+      const services = getFirebaseServices();
+      if (services && authUserId) {
+        await subscribeAndSaveWebPush(authUserId, services.db);
+      }
+      showToast("Intense Push Alerts + Siren armed!");
       void triggerBrowserNotification(
         "ZeroForget Active",
-        "You’ll receive priority alarms & friend nudges."
+        "You’ll receive intense priority alarms & friend nudges."
       );
     } else {
       showToast("Notification permission denied.");
     }
+  }
+
+  function handleTestIntenseAlarm() {
+    unlockAudioEngine();
+    setAlarmReminder({
+      id: "test-intense-alarm",
+      owner_id: state.profile.id,
+      assignee_id: state.profile.id,
+      title: "TEST: High Priority Siren & Live Photo Proof",
+      raw_transcript: "Testing intense siren, vibration, voice, and live camera",
+      context_tag: "Anytime",
+      due_at: new Date().toISOString(),
+      status: "pending",
+      snooze_count: 0,
+      priority: "high",
+      nag_level: "critical",
+      require_photo_proof: true,
+      created_at: new Date().toISOString(),
+    });
   }
 
   // Require Login immediately when Firebase is configured and user is signed out
@@ -938,6 +1023,14 @@ export function ZeroForgetApp() {
                 Install
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleTestIntenseAlarm}
+              className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25"
+              title="Test Intense Alarm + Camera"
+            >
+              Test Alarm
+            </button>
             <button
               type="button"
               onClick={handleEnableNotifications}

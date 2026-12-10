@@ -1,4 +1,4 @@
-const CACHE_NAME = "zeroforget-shell-v1";
+const CACHE_NAME = "zeroforget-shell-v2";
 const SHELL_URLS = ["/", "/icon-192.svg", "/icon-512.svg"];
 
 self.addEventListener("install", (event) => {
@@ -33,14 +33,60 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "ZeroForget Alarm!",
+    body: "You have an urgent reminder waiting.",
+    url: "/",
+    reminderId: "",
+  };
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    if (event.data) {
+      payload.body = event.data.text();
+    }
+  }
+
+  const targetUrl = payload.reminderId
+    ? `/?alarm=${encodeURIComponent(payload.reminderId)}`
+    : payload.url || "/";
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon-192.svg",
+      badge: "/icon-192.svg",
+      tag: payload.reminderId ? `zeroforget-rem-${payload.reminderId}` : "zeroforget-alert",
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [500, 150, 500, 150, 800],
+      data: { url: targetUrl, reminderId: payload.reminderId },
+      actions: [
+        { action: "open", title: "Open Alarm & Proof" },
+      ],
+    })
+  );
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || "/";
+
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      if (clients.length > 0) {
-        return clients[0].focus();
+      for (const client of clients) {
+        if ("navigate" in client) {
+          return client.navigate(targetUrl).then((c) => (c ? c.focus() : client.focus()));
+        }
+        return client.focus();
       }
-      return self.clients.openWindow("/");
+      return self.clients.openWindow(targetUrl);
     })
   );
 });

@@ -15,6 +15,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import { downloadReminderAlarmIcs } from "@/lib/weekly-wakeup";
 import type {
   ContextTag,
   PriorityLevel,
@@ -50,15 +51,15 @@ const CONTEXT_FILTERS: Array<"All" | ContextTag> = [
 function formatRelativeDue(iso: string): { label: string; overdue: boolean } {
   const diffMs = new Date(iso).getTime() - Date.now();
   const absMins = Math.round(Math.abs(diffMs) / 60000);
-  if (diffMs <= 0) {
-    if (absMins < 2) return { label: "Due now", overdue: true };
+  if (diffMs <= 5000) {
+    if (absMins < 2) return { label: "DUE NOW!", overdue: true };
     if (absMins < 60) return { label: `${absMins}m overdue`, overdue: true };
     return {
       label: `${Math.round(absMins / 60)}h overdue`,
       overdue: true,
     };
   }
-  if (absMins < 60) return { label: `In ${absMins}m`, overdue: false };
+  if (absMins < 60) return { label: `In ${Math.max(1, absMins)}m`, overdue: false };
   const hrs = Math.round(absMins / 60);
   if (hrs < 24) return { label: `In ${hrs}h`, overdue: false };
   return {
@@ -290,14 +291,31 @@ export function RemindersTab({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onTriggerAlarm(rem)}
-                    title="Preview Talkback Alarm"
-                    className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-800/80 p-2 text-amber-400 hover:bg-zinc-700"
-                  >
-                    <BellRing className="h-4 w-4" />
-                  </button>
+                  <div className="flex shrink-0 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onTriggerAlarm(rem)}
+                      title="Open Intense Alarm Now"
+                      className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-2 text-amber-300 hover:bg-amber-500/25"
+                    >
+                      <BellRing className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadReminderAlarmIcs(
+                          rem,
+                          typeof window !== "undefined"
+                            ? window.location.origin
+                            : "https://zeroforget.vercel.app"
+                        )
+                      }
+                      title="Add exact-minute OS Phone Alarm (.ics)"
+                      className="rounded-xl border border-zinc-700 bg-zinc-800/80 p-2 text-sky-300 hover:bg-zinc-700"
+                    >
+                      <CalendarClock className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Strictly Two Primary Actions: Snooze or Completed */}
